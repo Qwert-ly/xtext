@@ -41,7 +41,7 @@
     </header>
 
     <section class="search-container" role="search">
-        <div class="search-box">
+        <div class="search-box" id="searchBox">
             <label for="searchInput" class="sr-only">搜索上古漢語字典</label>
             <input type="text" id="searchInput" placeholder="正在加載字庫…"
                    disabled
@@ -49,35 +49,52 @@
                    aria-describedby="searchModeDesc"
                    autocomplete="off" spellcheck="false" maxlength="100"
                    title="按'/'快速回到搜索框">
-            <button id="searchBtn" type="button" disabled aria-label="查詢">查詢</button>
+            <textarea id="batchInput" rows="3" hidden disabled
+                      aria-label="輸入古文文本批量標音"
+                      aria-describedby="searchModeDesc"
+                      autocomplete="off" spellcheck="false" maxlength="5000"
+                      placeholder="輸入古文文本（最多5000字），自動標注擬音（Ctrl+Enter 查詢）…"></textarea>
+            <div class="search-box-actions">
+                <button id="clearSearchBtn" class="clear-search-btn" type="button" hidden aria-label="清空輸入" title="清空輸入 (Esc)">✕</button>
+                <button id="searchBtn" type="button" disabled aria-label="查詢">查詢</button>
+            </div>
         </div>
-        <div class="search-options" role="group" aria-labelledby="searchModeDesc">
-            <span id="searchModeDesc" class="sr-only">選擇搜索模式</span>
-            <label class="radio-label">
-                <input type="radio" name="searchMode" value="default" checked aria-label="默認模式：自動分詞查詢">
-                <span class="radio-btn">默認</span>
-            </label>
-            <label class="radio-label">
-                <input type="radio" name="searchMode" value="exact" aria-label="精確模式：完整符合搜索">
-                <span class="radio-btn">精確</span>
-            </label>
-            <label class="radio-label">
-                <input type="radio" name="searchMode" value="regex" aria-label="正則模式：使用正規表達式搜索">
-                <span class="radio-btn">正則</span>
-            </label>
-            <label class="radio-label">
-                <input type="radio" name="searchMode" value="meaning" aria-label="釋義反查模式：從釋義文字反向查詢">
-                <span class="radio-btn">釋義反查</span>
-            </label>
-            <label class="radio-label">
-                <input type="radio" name="searchMode" value="batch" aria-label="批量標音模式：輸入整段古文，一次返回每個字的擬音">
-                <span class="radio-btn">批量標音</span>
-            </label>
+        <div class="search-controls-row">
+            <div class="search-options" role="group" aria-labelledby="searchModeDesc">
+                <span id="searchModeDesc" class="sr-only">選擇搜索模式</span>
+                <label class="radio-label">
+                    <input type="radio" name="searchMode" value="default" checked aria-label="默認模式：自動分詞查詢">
+                    <span class="radio-btn">默認</span>
+                </label>
+                <label class="radio-label">
+                    <input type="radio" name="searchMode" value="exact" aria-label="精確模式：完整符合搜索">
+                    <span class="radio-btn">精確</span>
+                </label>
+                <label class="radio-label">
+                    <input type="radio" name="searchMode" value="regex" aria-label="正則模式：使用正規表達式搜索">
+                    <span class="radio-btn">正則</span>
+                </label>
+                <label class="radio-label">
+                    <input type="radio" name="searchMode" value="meaning" aria-label="釋義反查模式：從釋義文字反向查詢">
+                    <span class="radio-btn">釋義反查</span>
+                </label>
+                <label class="radio-label">
+                    <input type="radio" name="searchMode" value="batch" aria-label="批量標音模式：輸入整段古文，一次返回每個字的擬音">
+                    <span class="radio-btn">批量標音</span>
+                </label>
+            </div>
+            <div class="utility-options" role="group" aria-label="頁面工具">
+                <button id="welcomeBtn" class="utility-btn is-active" type="button" aria-current="page" title="查看首頁說明與字典凡例">首頁說明</button>
+                <button id="themeToggle" class="utility-btn" type="button" aria-label="切換明暗主題" title="切換明暗主題">
+                    <span id="themeIcon" aria-hidden="true">🌙</span>
+                    <span id="themeLabel">深色</span>
+                </button>
+            </div>
         </div>
     </section>
 
     <div id="updateBar" role="alert" aria-live="polite">
-        <span>🔄 字庫有新版本已下載至本地，重新載入即可使用</span>
+        <span>字庫有新版本已下載至本地，重新載入即可使用</span>
         <div class="update-actions">
             <button id="reloadBtn" class="btn-reload" type="button">重新載入</button>
             <button id="dismissUpdateBtn" class="btn-dismiss" type="button" aria-label="關閉提示">✕</button>

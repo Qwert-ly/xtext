@@ -28,7 +28,10 @@ const DEFAULT_PAGE_SIZE = 50;
 const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
 const PAGE_SIZE_STORAGE_KEY = 'pboc-page-size';
 const HISTORY_STORAGE_KEY = 'pboc-search-history';
+const THEME_STORAGE_KEY = 'pboc-theme';
+const VIEW_STORAGE_KEY = 'pboc-result-view';
 const HISTORY_MAX = 20;
+const RICH_TOKEN_RE = /【[^【】\r\n]{1,40}】|\{[^{}\r\n]{1,20}\}/g;
 const SORT_OPTIONS = [
     { value: 'default',  label: '默認順序', field: null },
     { value: 'pinyin',   label: '按拼音',   field: 'p' },
@@ -41,6 +44,9 @@ let dictionaryLoading = false;
 let dictionaryRefreshPromise = null;
 let updateNotified = false;
 let _batchRows = null;
+let _batchState = null;
+let batchView = 'ruby';
+let batchRubyField = 'y';
 let imageExportLoader = null;
 
 let currentResults = [];
@@ -50,6 +56,7 @@ let currentSort = 'default';
 let currentPage = 1;
 let pendingUrlPage = 1;
 let pageSize = normalizePageSize(readStorage(PAGE_SIZE_STORAGE_KEY));
+let resultView = readStorage(VIEW_STORAGE_KEY) === 'table' ? 'table' : 'card';
 
 function escapeHtml(unsafe) {
     if (typeof unsafe !== 'string') return unsafe;
@@ -68,6 +75,27 @@ function readStorage(key, fallback = null) {
 function writeStorage(key, value) {
     try { localStorage.setItem(key, value); } catch (_e) {}
 }
+
+function getEffectiveTheme() {
+    const stored = readStorage(THEME_STORAGE_KEY);
+    if (stored === 'dark' || stored === 'light') return stored;
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function applyTheme(theme, persist = false) {
+    const isDark = theme === 'dark';
+    document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+    const icon = $('themeIcon');
+    const label = $('themeLabel');
+    if (icon) icon.textContent = isDark ? '☀️' : '🌙';
+    if (label) label.textContent = isDark ? '淺色' : '深色';
+    document.querySelectorAll('meta[name="theme-color"]').forEach(meta => {
+        meta.setAttribute('content', isDark ? '#1c1a17' : '#f7f3ee');
+    });
+    if (persist) writeStorage(THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
+}
+
+applyTheme(getEffectiveTheme());
 
 function showUpdateNotification() {
     if (updateNotified) return;
@@ -318,9 +346,13 @@ function requestDictionaryPersistence() {
 async function copyText(text, btnElement) {
     try {
         await navigator.clipboard.writeText(text);
-        const originalText = btnElement.innerText;
-        btnElement.innerText = '✔️';
-        setTimeout(() => { btnElement.innerText = originalText; }, 1500);
+        const originalText = btnElement.textContent;
+        btnElement.textContent = '已複製';
+        btnElement.classList.add('is-copied');
+        setTimeout(() => {
+            btnElement.textContent = originalText;
+            btnElement.classList.remove('is-copied');
+        }, 1500);
     } catch (err) {
         console.error('複製失敗:', err);
     }
@@ -366,8 +398,8 @@ function safeFileName(value, fallback = 'result-card') {
     return cleaned || fallback;
 }
 
-async function exportCard(card) {
-    const btn = card?.querySelector('.export-btn');
+async function exportCard(card, triggerBtn = null) {
+    const btn = triggerBtn || card?.querySelector('.export-btn');
     if (!card || !btn || btn.disabled) return;
 
     const originalText = btn.textContent;
@@ -384,7 +416,9 @@ async function exportCard(card) {
             pixelRatio: Math.min(2, window.devicePixelRatio || 1),
             backgroundColor: window.getComputedStyle(card).backgroundColor,
             cacheBust: true,
-            filter: node => !node.classList?.contains('copy-btn') && !node.classList?.contains('export-btn'),
+            filter: node => !node.classList?.contains('copy-btn') &&
+                !node.classList?.contains('export-btn') &&
+                !node.classList?.contains('batch-passage-hint'),
             style: { margin: '0', animation: 'none', transform: 'none', opacity: '1' }
         });
 
@@ -409,6 +443,59 @@ async function exportCard(card) {
     }
 }
 
+function getSelectedMode() {
+    return document.querySelector('input[name="searchMode"]:checked')?.value || 'default';
+}
+
+function getActiveInput() {
+    return getSelectedMode() === 'batch' ? $('batchInput') : $('searchInput');
+}
+
+function getSearchInputValue() {
+    return getActiveInput()?.value || '';
+}
+
+function setSearchInputValue(val) {
+    const str = String(val ?? '');
+    const singleInput = $('searchInput');
+    const batchInput = $('batchInput');
+    if (singleInput) singleInput.value = str;
+    if (batchInput) batchInput.value = str;
+    syncClearButton();
+}
+
+function syncClearButton() {
+    const clearBtn = $('clearSearchBtn');
+    if (clearBtn) clearBtn.hidden = !getSearchInputValue().length;
+}
+
+function syncWelcomeButton() {
+    const welcomeBtn = $('welcomeBtn');
+    if (!welcomeBtn) return;
+    const isWelcome = !currentQuery;
+    welcomeBtn.classList.toggle('is-active', isWelcome);
+    if (isWelcome) welcomeBtn.setAttribute('aria-current', 'page');
+    else welcomeBtn.removeAttribute('aria-current');
+}
+
+function resetToWelcome(focusInput = false) {
+    setSearchInputValue('');
+    currentQuery = '';
+    currentResults = [];
+    _batchRows = null;
+    _batchState = null;
+    const regexErrorDiv = $('regexError');
+    if (regexErrorDiv) {
+        regexErrorDiv.style.display = 'none';
+        regexErrorDiv.textContent = '';
+    }
+    updateSearchUrl();
+    syncWelcomeButton();
+    renderWelcomePage();
+    renderSearchHistory();
+    if (focusInput) getActiveInput()?.focus();
+}
+
 function setSearchMode(mode) {
     const radio = mode && SEARCH_MODES.has(mode)
         ? document.querySelector(`input[name="searchMode"][value="${mode}"]`)
@@ -418,19 +505,33 @@ function setSearchMode(mode) {
 }
 
 function applySearch(query, mode, scrollTop = false) {
-    $('searchInput').value = query;
     setSearchMode(mode);
+    setSearchInputValue(query);
     searchDict();
     if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function syncSearchModeUI() {
     const searchInput = $('searchInput');
-    const mode = document.querySelector('input[name="searchMode"]:checked')?.value;
+    const batchInput = $('batchInput');
+    const searchBox = $('searchBox');
+    const mode = getSelectedMode();
     if (!searchInput || !mode) return;
-    if (mode === 'batch') {
+
+    const isBatch = mode === 'batch';
+    if (batchInput) {
+        if (isBatch && batchInput.hidden) {
+            batchInput.value = searchInput.value;
+        } else if (!isBatch && !batchInput.hidden) {
+            searchInput.value = batchInput.value.replace(/\s+/g, ' ').trim().slice(0, 100);
+        }
+        batchInput.hidden = !isBatch;
+        searchInput.hidden = isBatch;
+    }
+    searchBox?.classList.toggle('is-batch', isBatch);
+
+    if (isBatch) {
         searchInput.maxLength = BATCH_MAX_LENGTH;
-        if (!searchInput.value) searchInput.placeholder = `輸入古文文本（最多${BATCH_MAX_LENGTH}字），自動標注擬音…`;
     } else {
         searchInput.setAttribute('maxlength', '100');
         if (searchInput.placeholder.includes('標注擬音')) {
@@ -439,6 +540,7 @@ function syncSearchModeUI() {
                 : '正在加載字庫…';
         }
     }
+    syncClearButton();
 }
 
 function handleResultsClick(event) {
@@ -456,9 +558,88 @@ function handleResultsClick(event) {
         return;
     }
 
+    const charSearchBtn = event.target.closest('[data-char-search]');
+    if (charSearchBtn) {
+        applySearch(charSearchBtn.dataset.charSearch || '', 'default', true);
+        return;
+    }
+
     const exportBtn = event.target.closest('.export-btn');
     if (exportBtn) {
         exportCard(exportBtn.closest('.result-card'));
+        return;
+    }
+
+    const batchExportBtn = event.target.closest('[data-batch-export]');
+    if (batchExportBtn) {
+        exportCard(document.querySelector('.batch-passage-card'), batchExportBtn);
+        return;
+    }
+
+    const resultViewBtn = event.target.closest('[data-result-view]');
+    if (resultViewBtn) {
+        const nextView = resultViewBtn.dataset.resultView === 'table' ? 'table' : 'card';
+        if (nextView !== resultView) {
+            resultView = nextView;
+            writeStorage(VIEW_STORAGE_KEY, resultView);
+            renderPaginatedResults(false, false);
+        }
+        return;
+    }
+
+    const compactRow = event.target.closest('[data-compact-toggle]');
+    if (compactRow && !event.target.closest('button, a')) {
+        toggleCompactDetail(compactRow);
+        return;
+    }
+
+    const batchViewBtn = event.target.closest('[data-batch-view]');
+    if (batchViewBtn && _batchState) {
+        const nextView = batchViewBtn.dataset.batchView === 'table' ? 'table' : 'ruby';
+        if (nextView !== batchView) {
+            batchView = nextView;
+            renderBatchResults(_batchState.text);
+        }
+        return;
+    }
+
+    const batchRubyBtn = event.target.closest('[data-batch-ruby]');
+    if (batchRubyBtn && _batchState) {
+        const nextField = batchRubyBtn.dataset.batchRuby === 'p' ? 'p' : 'y';
+        if (nextField !== batchRubyField) {
+            batchRubyField = nextField;
+            renderBatchResults(_batchState.text);
+        }
+        return;
+    }
+
+    const rubyChar = event.target.closest('.ruby-char[data-occ-idx]');
+    if (rubyChar && _batchState) {
+        const occIdx = parseInt(rubyChar.dataset.occIdx, 10);
+        _batchState.activeOcc = _batchState.activeOcc === occIdx ? null : occIdx;
+        renderBatchResults(_batchState.text);
+        return;
+    }
+
+    if (event.target.closest('[data-close-inspector]') && _batchState) {
+        _batchState.activeOcc = null;
+        renderBatchResults(_batchState.text);
+        return;
+    }
+
+    const selectReadingEl = event.target.closest('[data-select-reading]');
+    if (selectReadingEl && _batchState) {
+        const rIdx = parseInt(selectReadingEl.dataset.selectReading, 10) || 0;
+        const allChar = selectReadingEl.dataset.selectAllChar;
+        if (allChar) {
+            _batchState.rows.forEach(row => {
+                if (row.char === allChar) _batchState.selections.set(row.occIdx, rIdx);
+            });
+        } else {
+            const occIdx = parseInt(selectReadingEl.dataset.selectOcc, 10);
+            if (Number.isFinite(occIdx)) _batchState.selections.set(occIdx, rIdx);
+        }
+        renderBatchResults(_batchState.text);
         return;
     }
 
@@ -467,19 +648,48 @@ function handleResultsClick(event) {
 
     const format = batchCopyBtn.dataset.batchCopy;
     if (format === 'tsv') {
-        const lines = ['字\t拼音\t擬音\t諧聲域', ..._batchRows.flatMap(row =>
-            row.items.length
-                ? row.items.map(it => `${row.char}\t${it.p || ''}\t${it.y || ''}\t${it.a || ''}`)
-                : [`${row.char}\t\t\t未收錄`]
-        )];
+        const lines = ['字\t拼音\t擬音\t諧聲域', ..._batchRows.flatMap(row => {
+            if (!row.items.length) return [`${row.char}\t\t\t未收錄`];
+            const customIdx = _batchState?.selections.get(row.occIdx);
+            const chosen = customIdx != null && row.items[customIdx] ? [row.items[customIdx]] : row.items;
+            return chosen.map(it => `${row.char}\t${it.p || ''}\t${it.y || ''}\t${it.a || ''}`);
+        })];
         copyText(lines.join('\n'), batchCopyBtn);
     } else if (format === 'text') {
-        const seen = new Set();
-        const parts = _batchRows.filter(row => !seen.has(row.char) && seen.add(row.char)).map(row =>
-            `${row.char}（${row.items.length ? row.items.map(it => it.y || '?').join(' / ') : '?'}）`
-        );
-        copyText(parts.join('\n'), batchCopyBtn);
+        if (batchView === 'ruby' && _batchState) {
+            const field = batchRubyField;
+            const annotated = _batchState.tokens.map(tok => {
+                if (tok.type !== 'char') return tok.raw;
+                const row = _batchState.rows[tok.occIdx];
+                if (!row?.items.length) return `${row.char}（?）`;
+                const selIdx = _batchState.selections.get(row.occIdx);
+                if (selIdx != null && row.items[selIdx]) {
+                    return `${row.char}（${row.items[selIdx][field] || '?'}）`;
+                }
+                const vals = Array.from(new Set(row.items.map(it => it[field] || '?')));
+                return `${row.char}（${vals.join(' / ')}）`;
+            }).join('');
+            copyText(annotated, batchCopyBtn);
+        } else {
+            const seen = new Set();
+            const parts = _batchRows.filter(row => !seen.has(row.char) && seen.add(row.char)).map(row =>
+                `${row.char}（${row.items.length ? row.items.map(it => it.y || '?').join(' / ') : '?'}）`
+            );
+            copyText(parts.join('\n'), batchCopyBtn);
+        }
     }
+}
+
+function toggleCompactDetail(rowEl) {
+    const idx = rowEl.dataset.compactToggle;
+    const detailRow = rowEl.parentElement?.querySelector(`[data-compact-detail="${idx}"]`);
+    if (!detailRow) return;
+    const expanding = detailRow.hidden;
+    detailRow.hidden = !expanding;
+    rowEl.classList.toggle('is-expanded', expanding);
+    rowEl.setAttribute('aria-expanded', String(expanding));
+    const cell = rowEl.querySelector('.compact-expand-cell');
+    if (cell) cell.textContent = expanding ? '收起 ▴' : '展開 ▾';
 }
 
 function updateDataUpdatedAt(timestamps) {
@@ -528,6 +738,7 @@ async function initDictionary() {
         buildIndexes();
         input.placeholder = `已加載${dictData.length}條目—請輸入關鍵字`;
         input.disabled = false;
+        if ($('batchInput')) $('batchInput').disabled = false;
         btn.disabled = false;
         btn.dataset.action = 'search';
         btn.textContent = '查詢';
@@ -559,7 +770,7 @@ async function initDictionary() {
         buildIndexes({ includeExtra: true });
 
         status.innerText = '擴展數據與索引加載完成！';
-        if (input.value.trim()) searchDict(false);
+        if (getSearchInputValue().trim()) searchDict(false);
 
         if (source.fromCache) {
             scheduleDictionaryCacheRefresh(source);
@@ -590,14 +801,14 @@ function loadFromUrl() {
     currentSort = SORT_OPTIONS.some(o => o.value === sort) ? sort : 'default';
 
     setSearchMode(params.get('mode'));
-    const input = $('searchInput');
     if (q) {
-        input.value = q;
+        setSearchInputValue(q);
         searchDict(false);
     } else {
-        input.value = '';
+        setSearchInputValue('');
         currentQuery = '';
         currentResults = [];
+        syncWelcomeButton();
         renderWelcomePage();
         renderSearchHistory();
     }
@@ -641,7 +852,7 @@ function renderAnnotation(text) {
     const lines = String(text).split(/\r?\n|\r/).filter(line => line.trim());
     if (!lines.length) return '';
     return `<ul class="annotation-list">${lines.map(line =>
-        `<li>${parseLinks(line, highlightMeaningSearchTerm)}</li>`
+        `<li>${parseLinks(line, formatRichText)}</li>`
     ).join('')}</ul>`;
 }
 
@@ -650,6 +861,29 @@ function highlightMeaningSearchTerm(text) {
     if (currentMode !== 'meaning' || !currentQuery) return escapedText;
     const escapedQuery = escapeHtml(currentQuery);
     return escapedText.split(escapedQuery).join(`<mark class="meaning-search-hit">${escapedQuery}</mark>`);
+}
+
+function formatRichText(text) {
+    if (!text) return '';
+    let html = '';
+    let lastIndex = 0;
+    for (const match of String(text).matchAll(RICH_TOKEN_RE)) {
+        const token = match[0];
+        html += highlightMeaningSearchTerm(text.slice(lastIndex, match.index));
+        if (token.startsWith('【')) {
+            html += `<span class="gloss-tag">${highlightMeaningSearchTerm(token)}</span>`;
+        } else {
+            const inner = token.slice(1, -1).trim();
+            if (exactIndexes.z.has(inner)) {
+                const safeInner = escapeHtml(inner);
+                html += `<button type="button" class="brace-link" data-char-search="${safeInner}" title="點擊查詢「${safeInner}」">${highlightMeaningSearchTerm(token)}</button>`;
+            } else {
+                html += `<span class="brace-ref">${highlightMeaningSearchTerm(token)}</span>`;
+            }
+        }
+        lastIndex = match.index + token.length;
+    }
+    return html + highlightMeaningSearchTerm(text.slice(lastIndex));
 }
 
 function normalizePageSize(value) {
@@ -769,6 +1003,16 @@ function createPaginationBar(total, position = 'top', includeOptions = position 
     controls.className = 'pagination-controls';
 
     if (includeOptions) {
+        if (total > 1) {
+            const viewSwitch = document.createElement('div');
+            viewSwitch.className = 'view-switch';
+            viewSwitch.setAttribute('role', 'group');
+            viewSwitch.setAttribute('aria-label', '結果視圖模式');
+            viewSwitch.innerHTML = `
+                <button type="button" class="${resultView === 'card' ? 'active' : ''}" data-result-view="card" aria-pressed="${resultView === 'card'}">卡片</button>
+                <button type="button" class="${resultView === 'table' ? 'active' : ''}" data-result-view="table" aria-pressed="${resultView === 'table'}">列表</button>`;
+            controls.appendChild(viewSwitch);
+        }
         controls.appendChild(createSelectControl(
             'pagination-size', '每頁', '每頁顯示條數',
             PAGE_SIZE_OPTIONS.map(size => ({ value: size, label: `${size}條` })),
@@ -829,7 +1073,7 @@ function renderResultCard(item, idx) {
     if (item.d?.[1]?.length > 0) {
         meaningNote = item.d[0] ? `<span class="section-note">（${escapeHtml(item.d[0])}）</span>` : '';
         meaningsHtml = `<ol class="meanings-list">${item.d[1].map((m, i) =>
-            `<li><span class="sense-num">${i + 1}</span><span class="meaning-text">${parseLinks(m, highlightMeaningSearchTerm)}</span></li>`
+            `<li><span class="sense-num">${i + 1}</span><span class="meaning-text">${parseLinks(m, formatRichText)}</span></li>`
         ).join('')}</ol>`;
     }
 
@@ -845,12 +1089,12 @@ function renderResultCard(item, idx) {
                 <div class="phonetic-row">
                     <span class="phonetic-label">擬音</span>
                     <span class="phonetic-value">${safeY}</span>
-                    ${item.y ? `<button class="copy-btn" type="button" data-copy-text="${safeY}" title="複製擬音" aria-label="複製擬音">📋</button>` : ''}
+                    ${item.y ? `<button class="copy-btn" type="button" data-copy-text="${safeY}" title="複製擬音" aria-label="複製擬音">複製</button>` : ''}
                 </div>
                 <div class="phonetic-row">
                     <span class="phonetic-label">拼音</span>
                     <span class="pinyin-value">${safeP}</span>
-                    ${item.p ? `<button class="copy-btn" type="button" data-copy-text="${safeP}" title="複製拼音" aria-label="複製拼音">📋</button>` : ''}
+                    ${item.p ? `<button class="copy-btn" type="button" data-copy-text="${safeP}" title="複製拼音" aria-label="複製拼音">複製</button>` : ''}
                 </div>
                 ${item.m ? `
                 <div class="phonetic-row">
@@ -880,6 +1124,87 @@ function renderResultCard(item, idx) {
     return card;
 }
 
+function renderCompactTable(items) {
+    const wrap = document.createElement('div');
+    wrap.className = 'compact-table-wrap';
+    wrap.lang = document.documentElement.lang;
+
+    const rowsHtml = items.map((item, idx) => {
+        const safeZ = escapeHtml(item.z) || '？';
+        const safeY = escapeHtml(item.y) || '—';
+        const safeP = escapeHtml(item.p) || '—';
+        const safeM = escapeHtml(item.m);
+        const safeA = escapeHtml(item.a);
+        const ziUrl = item.z ? encodeURIComponent(item.z) : '';
+        const rhymeBase = `https://suzukish.sakura.ne.jp/search/xianqin/index.php?yunzi=${ziUrl}`;
+        const rhymes = [item.s === 1 ? '詩' : '', item.q === 1 ? '戰' : ''].filter(Boolean).join('·') || '—';
+        const firstMeaning = item.d?.[1]?.[0]
+            ? String(item.d[1][0]).replace(/\s+/g, ' ').trim()
+            : (item.n ? String(item.n).replace(/\s+/g, ' ').trim() : '暫無釋義');
+
+        let meaningsHtml = '<p class="empty-meaning">暫無釋義</p>';
+        let meaningNote = '';
+        if (item.d?.[1]?.length > 0) {
+            meaningNote = item.d[0] ? `<span class="section-note">（${escapeHtml(item.d[0])}）</span>` : '';
+            meaningsHtml = `<ol class="meanings-list">${item.d[1].map((m, i) =>
+                `<li><span class="sense-num">${i + 1}</span><span class="meaning-text">${parseLinks(m, formatRichText)}</span></li>`
+            ).join('')}</ol>`;
+        }
+        const annotationHtml = item.n ? renderAnnotation(item.n) : '';
+
+        return `
+            <tr class="compact-row" data-compact-toggle="${idx}" tabindex="0" role="button" aria-expanded="false">
+                <td class="compact-char">${safeZ}</td>
+                <td class="compact-phonetic">${safeY}</td>
+                <td class="compact-pinyin">${safeP}</td>
+                <td>${item.m ? `<button type="button" class="compact-link-btn" data-exact-search="${safeM}" title="查詢同聲首字">${safeM}</button>` : '—'}</td>
+                <td>${item.a ? `<button type="button" class="compact-link-btn compact-domain" data-exact-search="${safeA}" title="查詢同諧聲域字">${safeA}</button>` : '—'}</td>
+                <td class="compact-rhyme">${rhymes}</td>
+                <td class="compact-summary" title="${escapeHtml(firstMeaning)}">${escapeHtml(firstMeaning)}</td>
+                <td class="compact-expand-cell">展開 ▾</td>
+            </tr>
+            <tr class="compact-detail-row" data-compact-detail="${idx}" hidden>
+                <td colspan="8">
+                    <div class="compact-detail-inner">
+                        <div class="compact-detail-links">
+                            ${item.z ? `<a href="https://zi.tools/zi/${ziUrl}" target="_blank" rel="noopener">字統網字源↗</a>` : ''}
+                            ${item.s === 1 ? `<a href="${rhymeBase}" target="_blank" rel="noopener noreferrer">見詩經韻↗</a>` : ''}
+                            ${item.q === 1 ? `<a href="${rhymeBase}" target="_blank" rel="noopener noreferrer">見戰國韻↗</a>` : ''}
+                        </div>
+                        <div class="section">
+                            <div class="section-header"><span class="section-label">釋義</span>${meaningNote}</div>
+                            ${meaningsHtml}
+                        </div>
+                        ${annotationHtml ? `
+                        <div class="section-divider"></div>
+                        <div class="section">
+                            <div class="section-header"><span class="section-label">注釋</span></div>
+                            <div class="text-block">${annotationHtml}</div>
+                        </div>` : ''}
+                    </div>
+                </td>
+            </tr>`;
+    }).join('');
+
+    wrap.innerHTML = `
+        <table class="compact-table">
+            <thead>
+                <tr>
+                    <th>字</th>
+                    <th>擬音</th>
+                    <th>拼音</th>
+                    <th>聲首</th>
+                    <th>諧聲域</th>
+                    <th>韻例</th>
+                    <th>釋義摘要</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+        </table>`;
+    return wrap;
+}
+
 function renderPaginatedResults(updateUrl = true, shouldScroll = false) {
     const resultsDiv = $('results');
     resultsDiv.replaceChildren();
@@ -901,9 +1226,13 @@ function renderPaginatedResults(updateUrl = true, shouldScroll = false) {
 
     resultsDiv.appendChild(createPaginationBar(sortedResults.length, 'top'));
 
-    const fragment = document.createDocumentFragment();
-    displayResults.forEach((item, idx) => fragment.appendChild(renderResultCard(item, idx)));
-    resultsDiv.appendChild(fragment);
+    if (resultView === 'table' && displayResults.length > 1) {
+        resultsDiv.appendChild(renderCompactTable(displayResults));
+    } else {
+        const fragment = document.createDocumentFragment();
+        displayResults.forEach((item, idx) => fragment.appendChild(renderResultCard(item, idx)));
+        resultsDiv.appendChild(fragment);
+    }
 
     if (currentResults.length > pageSize) {
         resultsDiv.appendChild(createPaginationBar(sortedResults.length, 'bottom', false));
@@ -938,15 +1267,18 @@ function changeSort(value) {
 }
 
 function searchDict(updateUrl = true) {
-    const query = $('searchInput').value.trim();
+    const mode = getSelectedMode();
+    const rawValue = getSearchInputValue();
+    const query = rawValue.trim();
+    setSearchInputValue(rawValue);
     const resultsDiv = $('results');
     const regexErrorDiv = $('regexError');
-    const mode = document.querySelector('input[name="searchMode"]:checked').value;
 
     currentQuery = query;
     currentMode = mode;
     currentResults = [];
     currentPage = updateUrl ? 1 : pendingUrlPage;
+    syncWelcomeButton();
 
     resultsDiv.replaceChildren();
     regexErrorDiv.style.display = 'none';
@@ -1028,54 +1360,192 @@ function searchDict(updateUrl = true) {
     renderPaginatedResults(updateUrl);
 }
 
+function buildBatchState(text) {
+    const allChars = Array.from(text);
+    const sliced = allChars.slice(0, BATCH_MAX_LENGTH);
+    const tokens = [];
+    const rows = [];
+    sliced.forEach(ch => {
+        if (CJK_RE.test(ch)) {
+            const occIdx = rows.length;
+            const items = exactIndexes.z.get(ch) || [];
+            rows.push({ occIdx, char: ch, items });
+            tokens.push({ type: 'char', occIdx, char: ch });
+        } else {
+            tokens.push({ type: 'punct', raw: ch });
+        }
+    });
+    return {
+        text,
+        totalInputLen: allChars.length,
+        tokens,
+        rows,
+        selections: new Map(),
+        activeOcc: null,
+    };
+}
+
+function renderBatchInspector(state) {
+    if (state.activeOcc == null) return '';
+    const row = state.rows[state.activeOcc];
+    if (!row || !row.items.length) return '';
+
+    const selectedIdx = state.selections.get(row.occIdx) ?? 0;
+    const sameCharCount = state.rows.filter(r => r.char === row.char).length;
+    const safeChar = escapeHtml(row.char);
+
+    const readingsHtml = row.items.map((it, idx) => {
+        const isSelected = idx === selectedIdx;
+        const firstMeaning = it.d?.[1]?.[0]
+            ? String(it.d[1][0]).replace(/\s+/g, ' ').trim().slice(0, 72)
+            : (it.n ? String(it.n).replace(/\s+/g, ' ').trim().slice(0, 72) : '暫無釋義');
+        return `
+            <li class="batch-reading-item${isSelected ? ' is-selected' : ''}"
+                role="button" tabindex="0"
+                data-select-occ="${row.occIdx}" data-select-reading="${idx}">
+                <span class="batch-reading-phonetic">${escapeHtml(it.y || '—')}</span>
+                <span class="batch-reading-pinyin">${escapeHtml(it.p || '—')}</span>
+                ${it.a ? `<span class="batch-reading-domain">${escapeHtml(it.a)}</span>` : ''}
+                <span class="batch-reading-meaning">${escapeHtml(firstMeaning)}</span>
+                ${sameCharCount > 1 && row.items.length > 1 ? `<button type="button" class="batch-inspector-link" data-select-reading="${idx}" data-select-all-char="${safeChar}" title="將全篇所有「${safeChar}」均設為此讀音">全篇適用</button>` : ''}
+            </li>`;
+    }).join('');
+
+    return `
+        <div class="batch-inspector" role="region" aria-label="字音選擇與釋義預覽">
+            <div class="batch-inspector-header">
+                <div class="batch-inspector-title">
+                    <span class="batch-inspector-char">${safeChar}</span>
+                    <span class="batch-inspector-sub">${row.items.length > 1 ? `共 ${row.items.length} 個讀音（點擊可切換此處標音）` : '單一讀音'}</span>
+                </div>
+                <div class="batch-inspector-actions">
+                    <button type="button" class="batch-inspector-link" data-char-search="${safeChar}">查閱完整詞條</button>
+                    <button type="button" class="batch-inspector-close" data-close-inspector="true" aria-label="關閉">關閉</button>
+                </div>
+            </div>
+            <ul class="batch-reading-list">${readingsHtml}</ul>
+        </div>`;
+}
+
 function renderBatchResults(text) {
     const resultsDiv = $('results');
-    const allChars = Array.from(text);
-    const chars = allChars.slice(0, BATCH_MAX_LENGTH).filter(ch => CJK_RE.test(ch));
-    if (!chars.length) {
+    if (!_batchState || _batchState.text !== text) {
+        _batchState = buildBatchState(text);
+    }
+    const state = _batchState;
+    const { rows, tokens, selections } = state;
+    _batchRows = rows;
+
+    if (!rows.length) {
         resultsDiv.innerHTML = '<div class="no-result" role="status">未找到可標音的漢字<br><span>請輸入包含漢字的文本</span></div>';
         return;
     }
 
-    const rows = chars.map(char => ({ char, items: exactIndexes.z.get(char) || [] }));
-    _batchRows = rows;
-
     const totalChars = rows.length;
     const foundChars = rows.filter(r => r.items.length > 0).length;
+    const polyphoneChars = rows.filter(r => r.items.length > 1).length;
     const totalRows = rows.reduce((sum, r) => sum + Math.max(1, r.items.length), 0);
+    const truncationNote = state.totalInputLen > BATCH_MAX_LENGTH ? `，已截取前${BATCH_MAX_LENGTH}字` : '';
 
-    let tableRows = '';
-    let idx = 0;
-    rows.forEach(row => {
-        if (!row.items.length) {
-            idx++;
-            tableRows += `<tr><td>${idx}</td><td class="batch-char">${escapeHtml(row.char)}</td><td class="batch-not-found" colspan="3">未收錄</td></tr>`;
-        } else {
-            const span = row.items.length > 1 ? ` rowspan="${row.items.length}"` : '';
-            row.items.forEach((item, i) => {
-                idx++;
-                const lead = i === 0 ? `<td${span}>${idx}</td><td class="batch-char"${span}>${escapeHtml(row.char)}</td>` : '';
-                tableRows += `<tr>${lead}
-                    <td class="batch-pinyin">${escapeHtml(item.p || '—')}</td>
-                    <td class="batch-phonetic">${escapeHtml(item.y || '—')}</td>
-                    <td class="batch-domain">${escapeHtml(item.a || '—')}</td></tr>`;
-            });
-        }
-    });
-
-    const truncationNote = allChars.length > BATCH_MAX_LENGTH ? `，已截取前${BATCH_MAX_LENGTH}字` : '';
-    resultsDiv.innerHTML = `
-        <div class="batch-container">
-            <div class="batch-actions">
-                <button type="button" data-batch-copy="tsv" title="複製為 TSV 格式（可貼入 Excel）">📋 複製為 TSV</button>
-                <button type="button" data-batch-copy="text" title="複製為文本格式（字＋擬音）">📋 複製為標音文本</button>
+    const toolbarHtml = `
+        <div class="batch-actions">
+            <div class="batch-actions-group">
+                <div class="view-switch" role="group" aria-label="批量標音視圖切換">
+                    <button type="button" class="${batchView === 'ruby' ? 'active' : ''}" data-batch-view="ruby" aria-pressed="${batchView === 'ruby'}">段落注音</button>
+                    <button type="button" class="${batchView === 'table' ? 'active' : ''}" data-batch-view="table" aria-pressed="${batchView === 'table'}">字表視圖</button>
+                </div>
+                ${batchView === 'ruby' ? `
+                <div class="view-switch" role="group" aria-label="注音內容切換">
+                    <button type="button" class="${batchRubyField === 'y' ? 'active' : ''}" data-batch-ruby="y" aria-pressed="${batchRubyField === 'y'}">擬音</button>
+                    <button type="button" class="${batchRubyField === 'p' ? 'active' : ''}" data-batch-ruby="p" aria-pressed="${batchRubyField === 'p'}">拼音</button>
+                </div>` : ''}
             </div>
+            <div class="batch-actions-group">
+                <button type="button" data-batch-copy="text" title="複製為標音文本">複製標音文本</button>
+                <button type="button" data-batch-copy="tsv" title="複製為 TSV 格式（可貼入 Excel）">複製 TSV</button>
+                ${batchView === 'ruby' ? `<button type="button" data-batch-export="true" title="導出段落注音為圖片">📷 導出</button>` : ''}
+            </div>
+        </div>`;
+
+    let bodyHtml = '';
+    if (batchView === 'ruby') {
+        const linesHtml = [];
+        let currentLine = '';
+        tokens.forEach(tok => {
+            if (tok.type === 'punct') {
+                if (tok.raw === '\n') {
+                    linesHtml.push(`<div class="batch-line">${currentLine || '&nbsp;'}</div>`);
+                    currentLine = '';
+                } else if (tok.raw !== '\r') {
+                    currentLine += escapeHtml(tok.raw);
+                }
+                return;
+            }
+            const row = rows[tok.occIdx];
+            const safeChar = escapeHtml(row.char);
+            if (!row.items.length) {
+                currentLine += `<ruby class="ruby-char is-missing" title="未收錄">${safeChar}<rt>—</rt></ruby>`;
+                return;
+            }
+            const hasCustom = selections.has(row.occIdx);
+            const selIdx = selections.get(row.occIdx) ?? 0;
+            const chosen = row.items[selIdx] || row.items[0];
+            const rubyVal = chosen[batchRubyField] || '—';
+            const classes = [
+                'ruby-char',
+                row.items.length > 1 ? 'is-polyphone' : '',
+                hasCustom ? 'is-custom' : '',
+                state.activeOcc === row.occIdx ? 'is-active' : '',
+            ].filter(Boolean).join(' ');
+            const tip = row.items.length > 1
+                ? `多音字（共${row.items.length}音）：點擊切換讀音或查看釋義`
+                : '點擊查看釋義';
+            currentLine += `<ruby class="${classes}" data-occ-idx="${row.occIdx}" tabindex="0" role="button" title="${tip}">${safeChar}<rt>${escapeHtml(rubyVal)}</rt></ruby>`;
+        });
+        if (currentLine || !linesHtml.length) {
+            linesHtml.push(`<div class="batch-line">${currentLine}</div>`);
+        }
+
+        bodyHtml = `
+            ${renderBatchInspector(state)}
+            <div class="batch-passage-card" data-char="批量標音">
+                <div class="batch-passage-hint">
+                    <span>點擊漢字可預覽釋義${polyphoneChars > 0 ? `；虛線標記為多音字（共 ${polyphoneChars} 處），點擊可切換讀音` : ''}</span>
+                </div>
+                <div class="batch-passage-body">${linesHtml.join('')}</div>
+            </div>`;
+    } else {
+        let tableRows = '';
+        let idx = 0;
+        rows.forEach(row => {
+            if (!row.items.length) {
+                idx++;
+                tableRows += `<tr><td>${idx}</td><td class="batch-char">${escapeHtml(row.char)}</td><td class="batch-not-found" colspan="3">未收錄</td></tr>`;
+            } else {
+                const span = row.items.length > 1 ? ` rowspan="${row.items.length}"` : '';
+                row.items.forEach((item, i) => {
+                    idx++;
+                    const lead = i === 0 ? `<td${span}>${idx}</td><td class="batch-char"${span}>${escapeHtml(row.char)}</td>` : '';
+                    tableRows += `<tr>${lead}
+                        <td class="batch-pinyin">${escapeHtml(item.p || '—')}</td>
+                        <td class="batch-phonetic">${escapeHtml(item.y || '—')}</td>
+                        <td class="batch-domain">${escapeHtml(item.a || '—')}</td></tr>`;
+                });
+            }
+        });
+        bodyHtml = `
             <div class="batch-table-wrap">
                 <table class="batch-table">
                     <thead><tr><th>#</th><th>字</th><th>拼音</th><th>擬音</th><th>諧聲域</th></tr></thead>
                     <tbody>${tableRows}</tbody>
                 </table>
-            </div>
+            </div>`;
+    }
+
+    resultsDiv.innerHTML = `
+        <div class="batch-container">
+            ${toolbarHtml}
+            ${bodyHtml}
             <p class="batch-summary">共 ${totalChars} 字，${foundChars} 字有擬音，${totalChars - foundChars} 字未收錄，展開 ${totalRows} 行${truncationNote}</p>
         </div>`;
 }
@@ -1088,12 +1558,42 @@ function setupEventListeners() {
             (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
         if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping) {
             e.preventDefault();
-            $('searchInput')?.focus();
+            getActiveInput()?.focus();
         }
     });
 
-    $('searchInput')?.addEventListener('keydown', e => {
+    $('welcomeBtn')?.addEventListener('click', () => {
+        if (currentQuery) resetToWelcome(false);
+        else $('results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+
+    $('themeToggle')?.addEventListener('click', () => {
+        const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+        applyTheme(next, true);
+    });
+
+    $('clearSearchBtn')?.addEventListener('click', () => resetToWelcome(true));
+
+    const searchInput = $('searchInput');
+    const batchInput = $('batchInput');
+    searchInput?.addEventListener('input', syncClearButton);
+    batchInput?.addEventListener('input', syncClearButton);
+
+    searchInput?.addEventListener('keydown', e => {
         if (e.key === 'Enter' && !e.isComposing) searchDict();
+        else if (e.key === 'Escape' && searchInput.value) {
+            e.preventDefault();
+            resetToWelcome(true);
+        }
+    });
+    batchInput?.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+            e.preventDefault();
+            searchDict();
+        } else if (e.key === 'Escape' && batchInput.value) {
+            e.preventDefault();
+            resetToWelcome(true);
+        }
     });
     $('searchBtn')?.addEventListener('click', e => {
         if (e.currentTarget.dataset.action === 'retry') initDictionary();
@@ -1113,6 +1613,31 @@ function setupEventListeners() {
         if (bar) bar.style.display = 'none';
     });
     $('results')?.addEventListener('click', handleResultsClick);
+    $('results')?.addEventListener('keydown', e => {
+        if ((e.key !== 'Enter' && e.key !== ' ') || !(e.target instanceof Element)) return;
+        const compactRow = e.target.closest('[data-compact-toggle]');
+        if (compactRow && !e.target.closest('button, a')) {
+            e.preventDefault();
+            toggleCompactDetail(compactRow);
+            return;
+        }
+        const rubyChar = e.target.closest('.ruby-char[data-occ-idx]');
+        if (rubyChar && _batchState) {
+            e.preventDefault();
+            const occIdx = parseInt(rubyChar.dataset.occIdx, 10);
+            _batchState.activeOcc = _batchState.activeOcc === occIdx ? null : occIdx;
+            renderBatchResults(_batchState.text);
+            return;
+        }
+        const readingItem = e.target.closest('.batch-reading-item[data-select-reading]');
+        if (readingItem && !e.target.closest('button') && _batchState) {
+            e.preventDefault();
+            const rIdx = parseInt(readingItem.dataset.selectReading, 10) || 0;
+            const occIdx = parseInt(readingItem.dataset.selectOcc, 10);
+            if (Number.isFinite(occIdx)) _batchState.selections.set(occIdx, rIdx);
+            renderBatchResults(_batchState.text);
+        }
+    });
 
     const historyEl = $('searchHistory');
     historyEl?.addEventListener('click', e => {
@@ -1138,16 +1663,16 @@ function setupEventListeners() {
     });
 
     const backToTop = $('backToTop');
-    const searchContainer = document.querySelector('.search-container');
-    if (backToTop && searchContainer) {
+    const pageHeader = document.querySelector('.page-header');
+    if (backToTop && pageHeader) {
         new IntersectionObserver(
             ([entry]) => backToTop.classList.toggle('visible', !entry.isIntersecting),
             { threshold: 0, rootMargin: '0px' }
-        ).observe(searchContainer);
+        ).observe(pageHeader);
 
         backToTop.addEventListener('click', () => {
-            searchContainer.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            $('searchInput')?.focus({ preventScroll: true });
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            getActiveInput()?.focus({ preventScroll: true });
         });
     }
 
