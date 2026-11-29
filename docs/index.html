@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
     <meta name="theme-color" content="#f7f3ee" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#1c1a17" media="(prefers-color-scheme: dark)">
     <meta property="og:title" content="Philology-Based Old Chinese（PBOC）">
@@ -10,113 +11,145 @@
     <meta name="description" content="Philology-Based Old Chinese（PBOC，基於文獻的上古漢語）查詢工具，支持漢字、拼音、上古擬音、諧聲域多模式檢索">
     <meta property="og:description" content="Philology-Based Old Chinese（PBOC，基於文獻的上古漢語）查詢工具，支持多模式檢索與上古音擬音查詢">
     <meta property="og:url" content="https://qwert-ly.github.io/xtext/">
+    <meta property="og:image" content="https://qwert-ly.github.io/xtext/icons/icon-512.png">
+    <meta name="twitter:card" content="summary">
     <link rel="canonical" href="https://qwert-ly.github.io/xtext/">
     <link rel="manifest" href="manifest.webmanifest">
     <meta name="application-name" content="PBOC查詢">
     <meta name="apple-mobile-web-app-title" content="PBOC查詢">
-    <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <title>Philology-Based Old Chinese（PBOC）</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📜</text></svg>">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="apple-touch-icon" href="icons/icon-192.png">
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@hanzi.pro/webfonts-shanggu-serif-tc@0.1.0/swap.css" crossorigin="anonymous">
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@300;400;500;700&family=Noto+Sans+Mono:wght@400;500&display=swap" rel="stylesheet" crossorigin="anonymous">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@hanzi.pro/webfonts-shanggu-serif-tc@0.1.0/swap.css" media="print" onload="this.media='all'" crossorigin="anonymous">
+    <noscript>
+        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@hanzi.pro/webfonts-shanggu-serif-tc@0.1.0/swap.css" crossorigin="anonymous">
+    </noscript>
+    <script>
+        // 首屏前確定主題，避免閃爍；styles.css 只按 data-theme 切換深淺色。
+        (function () {
+            var t = null;
+            try { t = localStorage.getItem('pboc-theme'); } catch (e) {}
+            if (t !== 'dark' && t !== 'light') {
+                t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            document.documentElement.dataset.theme = t;
+        })();
+    </script>
     <link rel="stylesheet" href="styles.css">
-    <link rel="preload" href="base.json.gz" as="fetch" crossorigin="anonymous">
     <script src="script.js" defer></script>
 </head>
 <body>
+    <nav class="top-bar">
+        <div class="top-nav-links">
+            <button id="welcomeBtn" class="top-nav-btn is-active" type="button" title="查看首頁說明與字典凡例">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3h4a1.5 1.5 0 0 1 1.5 1.5v8.5a1 1 0 0 0-1-1h-4.5z"/><path d="M13.5 3h-4A1.5 1.5 0 0 0 8 4.5v8.5a1 1 0 0 1 1-1h4.5z"/></svg>
+                <span>首頁說明</span>
+            </button>
+            <button id="syllableTableBtn" class="top-nav-btn" type="button" title="查看交互式音節總表（按聲韻四聲排列）">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="1.2"/><path d="M2 6.5h12M6.5 2.5v11"/></svg>
+                <span>音節總表</span>
+            </button>
+        </div>
+        <button id="themeToggle" class="theme-toggle-btn" type="button" title="切換明暗主題">
+            <svg id="themeIconMoon" class="theme-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7z"/></svg>
+            <svg id="themeIconSun" class="theme-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" hidden><circle cx="8" cy="8" r="3"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
+            <span id="themeLabel">深色</span>
+        </button>
+    </nav>
+
     <header class="page-header">
         <h1>
-            <a href="https://zhuanlan.zhihu.com/p/12987993957" target="_blank" rel="noopener noreferrer" aria-label="Philology-Based Old Chinese（PBOC），基於文獻的上古漢語">
+            <a href="https://zhuanlan.zhihu.com/p/12987993957" target="_blank" rel="noopener noreferrer">
                 <span class="project-english-line">Philology-Based Old Chinese</span>
-                <span class="project-chinese-line" lang="zh-Hant">基於文獻的上古漢語</span>
-                <span class="project-acronym" aria-hidden="true">PBOC</span>
+                <span class="project-chinese-line">基於文獻的上古漢語</span>
+                <span class="project-acronym">PBOC</span>
             </a>
         </h1>
     </header>
 
-    <section class="search-container" role="search">
+    <section class="search-container">
         <div class="search-box" id="searchBox">
-            <label for="searchInput" class="sr-only">搜索上古漢語字典</label>
             <input type="text" id="searchInput" placeholder="正在加載字庫…"
-                   disabled
-                   aria-label="搜索上古漢語字典"
-                   aria-describedby="searchModeDesc"
+                   enterkeyhint="search"
                    autocomplete="off" spellcheck="false" maxlength="100"
                    title="按'/'快速回到搜索框">
-            <textarea id="batchInput" rows="3" hidden disabled
-                      aria-label="輸入古文文本批量標音"
-                      aria-describedby="searchModeDesc"
-                      autocomplete="off" spellcheck="false" maxlength="5000"
-                      placeholder="輸入古文文本（最多5000字），自動標注擬音（Ctrl+Enter 查詢）…"></textarea>
+            <textarea id="batchInput" rows="3" hidden
+                      autocomplete="off" spellcheck="false"
+                      placeholder="正在加載字庫…"></textarea>
             <div class="search-box-actions">
-                <button id="clearSearchBtn" class="clear-search-btn" type="button" hidden aria-label="清空輸入" title="清空輸入 (Esc)">✕</button>
-                <button id="searchBtn" type="button" disabled aria-label="查詢">查詢</button>
+                <button id="fillSampleBtn" class="sample-fill-btn" type="button" disabled title="填入當前模式示例並查詢">示例</button>
+                <button id="clearSearchBtn" class="clear-search-btn" type="button" hidden title="清空輸入 (Esc)">✕</button>
+                <button id="searchBtn" type="button">查詢</button>
             </div>
+            <div id="loadProgress" class="load-progress" hidden><div class="load-progress-bar"></div></div>
+        </div>
+        <div id="batchInputMeta" class="batch-input-meta" hidden>
+            <span id="batchCharCount">0 / 5000 字</span>
+            <span>Ctrl+Enter 查詢</span>
         </div>
         <div class="search-controls-row">
-            <div class="search-options" role="group" aria-labelledby="searchModeDesc">
-                <span id="searchModeDesc" class="sr-only">選擇搜索模式</span>
+            <div class="search-options">
                 <label class="radio-label">
-                    <input type="radio" name="searchMode" value="default" checked aria-label="默認模式：自動分詞查詢">
+                    <input type="radio" name="searchMode" value="default" checked>
                     <span class="radio-btn">默認</span>
                 </label>
                 <label class="radio-label">
-                    <input type="radio" name="searchMode" value="exact" aria-label="精確模式：完整符合搜索">
+                    <input type="radio" name="searchMode" value="exact">
                     <span class="radio-btn">精確</span>
                 </label>
                 <label class="radio-label">
-                    <input type="radio" name="searchMode" value="regex" aria-label="正則模式：使用正規表達式搜索">
+                    <input type="radio" name="searchMode" value="regex">
                     <span class="radio-btn">正則</span>
                 </label>
                 <label class="radio-label">
-                    <input type="radio" name="searchMode" value="meaning" aria-label="釋義反查模式：從釋義文字反向查詢">
+                    <input type="radio" name="searchMode" value="meaning">
                     <span class="radio-btn">釋義反查</span>
                 </label>
                 <label class="radio-label">
-                    <input type="radio" name="searchMode" value="batch" aria-label="批量標音模式：輸入整段古文，一次返回每個字的擬音">
+                    <input type="radio" name="searchMode" value="batch">
                     <span class="radio-btn">批量標音</span>
                 </label>
             </div>
-            <div class="utility-options" role="group" aria-label="頁面工具">
-                <button id="welcomeBtn" class="utility-btn is-active" type="button" aria-current="page" title="查看首頁說明與字典凡例">首頁說明</button>
-                <button id="themeToggle" class="utility-btn" type="button" aria-label="切換明暗主題" title="切換明暗主題">
-                    <span id="themeIcon" aria-hidden="true">🌙</span>
-                    <span id="themeLabel">深色</span>
-                </button>
-            </div>
+            <button id="filterToggleBtn" class="filter-trigger-btn" type="button" title="按聲母、介音、元音、韻尾、聲調與韻例組合篩選">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h12M4.5 8h7M7 12h2"/></svg>
+                <span>音韻篩選</span>
+                <span id="filterCountBadge" class="filter-count-badge" hidden>0</span>
+                <span class="filter-trigger-caret">▾</span>
+            </button>
         </div>
     </section>
 
-    <div id="updateBar" role="alert" aria-live="polite">
-        <span>字庫有新版本已下載至本地，重新載入即可使用</span>
+    <section id="phonologyFilterPanel" class="phonology-filter-panel" hidden></section>
+
+    <div id="updateBar" hidden>
+        <span id="updateBarText">字庫有新版本已下載至本地，重新載入即可使用</span>
         <div class="update-actions">
             <button id="reloadBtn" class="btn-reload" type="button">重新載入</button>
-            <button id="dismissUpdateBtn" class="btn-dismiss" type="button" aria-label="關閉提示">✕</button>
+            <button id="dismissUpdateBtn" class="btn-dismiss" type="button" title="關閉提示">✕</button>
         </div>
     </div>
 
-    <div id="extraStatus" role="status" aria-live="polite"></div>
-    <div id="regexError" role="alert" aria-live="assertive"></div>
+    <div id="extraStatus" hidden></div>
+    <div id="regexError" hidden></div>
 
-    <section id="searchHistory" aria-label="搜索歷史"></section>
+    <section id="searchHistory"></section>
 
-    <main id="results" aria-live="polite" aria-label="PBOC 說明"></main>
+    <main id="results">
+        <noscript><p>本查詢工具需要啟用 JavaScript 才能正常使用。</p></noscript>
+    </main>
 
     <template id="welcomeTemplate">
-        <article class="welcome-page" aria-labelledby="welcomeTitle">
+        <article class="welcome-page">
             <header class="welcome-intro">
-                <h2 id="welcomeTitle">說明</h2>
+                <h2>說明</h2>
                 <p>本系統在Baxter、Sagart（2014）基礎上，吸收<a href="https://www.zhihu.com/question/611384252/answer/3127239134" target="_blank" rel="noopener noreferrer">羊系</a>、<a href="https://www.zhihu.com/question/334162615/answer/744255554" target="_blank" rel="noopener noreferrer">小舌音聲母組</a>與<a href="https://zhuanlan.zhihu.com/p/679828961" target="_blank" rel="noopener noreferrer">清響音</a>等新進展，並結合押韻與假借有若干具體改動。本網站提供漢字、拼音、擬音、諧聲域與釋義檢索。</p>
             </header>
 
-            <section class="welcome-section" aria-labelledby="evidenceTitle">
-                <h3 id="evidenceTitle">材料</h3>
+            <section class="welcome-section">
+                <h3>材料</h3>
                 <p>四類材料按優先級排序：</p>
                 <ol class="welcome-list">
                     <li><strong>押韻與假借。</strong>作爲母語者給出的一手材料，具有無可替代的第一性地位。</li>
@@ -126,18 +159,18 @@
                 </ol>
             </section>
 
-            <section class="welcome-section" aria-labelledby="systemTitle">
-                <h3 id="systemTitle">音系</h3>
+            <section class="welcome-section">
+                <h3>音系</h3>
                 <details class="welcome-details" open>
                     <summary>聲母概況</summary>
-                    <p>只有<code>s-</code>、<code>m-</code>兩種前綴，只在近音（<code>l-</code>、<code>j-</code>）前可以觀察到。端紐有演變爲中古書母的，寫作<code>st-</code>。<a href="https://zhuanlan.zhihu.com/p/706013675">閩語在其他紐也反映（不同的）前綴</a>（另在注釋中標出），但其不參與古典漢語的音系構擬，因此不予考慮。<code>C.r-</code>表示用非R系字符書寫，或與非中古來母詞有明顯同源關係的來母詞，其與通過比較法可以從方言確定的“特殊來母”關係待考。非三等標記爲便於顯示、從舊等原因，寫作<code>ˤ</code>，實際應爲舌根後縮（Retracted Tongue Root, RTR），即<code>◌̙</code>。</p>
+                    <p>只有<code>s-</code>、<code>m-</code>兩種前綴，只在近音（<code>l-</code>、<code>j-</code>）前可以觀察到。端紐有演變爲中古書母的，寫作<code>st-</code>。<a href="https://zhuanlan.zhihu.com/p/706013675" target="_blank" rel="noopener noreferrer">閩語在其他紐也反映（不同的）前綴</a>（另在注釋中標出），但其不參與古典漢語的音系構擬，因此不予考慮。<code>C.r-</code>表示用非R系字符書寫，或與非中古來母詞有明顯同源關係的來母詞，其與通過比較法可以從方言確定的“特殊來母”關係待考。非三等標記爲便於顯示、從舊等原因，寫作<code>ˤ</code>，實際應爲舌根後縮（Retracted Tongue Root, RTR），即<code>◌̙</code>。</p>
                 </details>
                 <details class="welcome-details">
                     <summary>韻母概況</summary>
                     <ol class="welcome-list">
                         <li>之部元音從舊，作<code>ə</code>。實際上應與<code>i</code>、<code>u</code>同爲高元音，即<code>[ɨ]</code>。三等無<code>r</code>的<code>-a(j)</code>韻母在銳音聲母後有進入麻韻者，其平聲部分的轄字在東漢各方言一致（詳見張振通《新視角下的漢代韻部研究》“東漢魚部三等字的分化問題”），應當反映了一個不同於其他<code>-a-</code>的原始音類，但目前尚難賦值，暫記作<code>ia</code>。</li>
                         <li>歌、豪、乾部韻尾分別寫作<code>-j</code>、<code>-w</code>、<code>-r</code>。</li>
-                        <li>所有韻文及大多數假借、諧聲中，<code>-ps</code>、<code>-ts</code>已經合流、同<code>-t</code>混押，記作<code>-s</code>；<code>-ks</code>與<code>-s</code>已經合流、同<code>-k</code>混押，記作<code>-h</code>。<code>-əs</code>與<code>-əps</code>的押韵、演化皆有不同，諧聲也能分辨，因而留之。具體來說，關中先發生<code>*-əts>-its</code>，之後全體發生<code>*-ts,ps>-s</code>，其中<code>-əps</code>接非近銳音（<code>T, N, TS</code>）時演變爲<code>-us</code>，皆在《詩經》主體創作時間之前。</li>
+                        <li>所有韻文及大多數假借、諧聲中，<code>-ps</code>、<code>-ts</code>已經合流、同<code>-t</code>混押，記作<code>-s</code>；<code>-ks</code>與<code>-s</code>已經合流、同<code>-k</code>混押，記作<code>-h</code>。<code>-əs</code>與<code>-əps</code>的押韻、演化皆有不同，諧聲也能分辨，因而留之。具體來說，關中先發生<code>*-əts>-its</code>，之後全體發生<code>*-ts,ps>-s</code>，其中<code>-əps</code>接非近銳音（<code>T, N, TS</code>）時演變爲<code>-us</code>，皆在《詩經》主體創作時間之前。</li>
                     </ol>
                 </details>
                 <details class="welcome-details">
@@ -146,12 +179,12 @@
                 </details>
             </section>
 
-            <section class="welcome-section" aria-labelledby="tablesTitle">
-                <h3 id="tablesTitle"><a href="https://zhuanlan.zhihu.com/p/12987993957">資料表</a></h3>
+            <section class="welcome-section">
+                <h3><a href="https://zhuanlan.zhihu.com/p/12987993957" target="_blank" rel="noopener noreferrer">資料表</a></h3>
                 <dl class="welcome-definitions">
                     <div>
                         <dt>音節表</dt>
-                        <dd>黑色:平聲，藍色:上聲，紅色:去聲，灰色:入聲。“入聲”所代表的韻尾，具體看左側。</dd>
+                        <dd>黑色：平聲，藍色：上聲，紅色：去聲，灰色：入聲。“入聲”所代表的韻尾，具體看左側。</dd>
                     </div>
                     <div>
                         <dt>字典表</dt>
@@ -162,11 +195,11 @@
                         <dd>從音節表導出，以音節爲鍵的表。一行類似中古韻書的一個小韻，故名。純享版。</dd>
                     </div>
                 </dl>
-                <p class="welcome-note">押韻、字頻數據由程序導出，不能區分多音字之多音。「字频」列實乃「出現該字的段落數」，不是一般的字頻。歸一化字頻:<code>100×(該字字頻／組最高字頻)<sup>0.5</sup></code>，可以調整公式另行計算。</p>
+                <p class="welcome-note">押韻、字頻數據由程序導出，不能區分多音字之多音。「字頻」列實乃「出現該字的段落數」，不是一般的字頻。歸一化字頻：<code>100×(該字字頻／組最高字頻)<sup>0.5</sup></code>，可以調整公式另行計算。</p>
             </section>
 
-            <section class="welcome-section" aria-labelledby="scopeTitle">
-                <h3 id="scopeTitle">收字標準</h3>
+            <section class="welcome-section">
+                <h3>收字標準</h3>
                 <p>傳世文獻原則上收至西漢初年，含輯佚；另收通假語素及逐步整理的出土文獻。考慮到語料性質，對出土文獻的年代要求適當放寬（如放寬到景帝爲止的西漢早期，以容納馬王堆帛書《五十二病方》、天回醫簡等醫學文獻）。</p>
                 <details class="welcome-details">
                     <summary>傳世文獻（僅作示意）</summary>
@@ -184,13 +217,13 @@
                 </details>
             </section>
 
-            <section class="welcome-section" aria-labelledby="conventionsTitle">
-                <h3 id="conventionsTitle">字典表凡例</h3>
+            <section class="welcome-section">
+                <h3>字典表凡例</h3>
                 <p>主要參考《漢語大詞典》《漢語大字典》，以數字列出各義項，義項下分點用①②③……。試圖兼顧簡明與全面，因此若有明顯的引申則酌情合併。</p>
                 <p>語料依出土文獻、後世語料有所補充，暫時考慮收錄《史記》（西漢中期）及以前傳世文獻的語素引申義。直引語料用西文引號“”表示，計入字頻（歸一化）統計。注疏與後世語料用直角引號「」表示。</p>
-                <p>依據現已明確的文本來源問題，對篇名有適當調整。例如，《考工記》是戰國齊地作品，漢人爲填補已佚的《周禮·冬官司空》將其補入，來源不同，故直接寫作《考工記·某》；《莊子》內篇與外、雜篇押韻習慣不同（前者有真耕通押），詞彙亦有別，故留作《莊子·內·某》以俟研究；《詩》《書》《楚辭》是彙編，只留作各部分與篇名，如《邶風·某》《周書·某》《九歌·某》。《左傳》後四公篇幅遠多於前八公，語法亦有別，然仍不清楚具體來源，故不作區分；《禮記》《大戴禮記》是戰國至漢初儒家文獻彙編，來源複雜，如海昏侯簡《禮記》類文獻形製、書體各異，有一部分（《中庸》《祭義》等）同《論語》相混雜，然也無法針對二《禮》給出更明確的來源，故不分，諸如此類。</p>
-                <p>出土文獻默認以後世通行字寫出寬式釋文，必要時以“原作某”、或括注釋文、或在注釋欄給出原始字形。《管子》《鶡冠子》等傳世文獻多有錯訛、增窜、脫漏，以<code>&lt;&gt;</code>表示訛字當本作某，<code>()</code>表示當讀作某，<code>{}</code>表示當補，<code>【】</code>表示當刪。</p>
-                <p><code>【X】</code>表示“訓作／意爲 X”，<code>{X}</code>表示中古通行寫法爲X的詞彙或標音，或標音（直音爲X或反切切語），<code>“X”</code>表示X這個字。用例：《管子·地員》“位土”之“位”即“湴”字之壞，“湴”字從“竝(替)”聲，讀作{埿}，訓爲【汙泥】。</p>
+                <p>依據現已明確的文本來源問題，對篇名有適當調整。例如，《考工記》是戰國齊地作品，漢人爲填補已佚的《周禮·冬官司空》將其補入，來源不同，故直接寫作《考工記·某》；《莊子》內篇與外、雜篇押韻習慣不同（前者有真耕通押），詞彙亦有別，故留作《莊子·內·某》以俟研究；《詩》《書》《楚辭》是彙編，只留作各部分與篇名，如《邶風·某》《周書·某》《九歌·某》。《左傳》後四公篇幅遠多於前八公，語法亦有別，然仍不清楚具體來源，故不作區分；《禮記》《大戴禮記》是戰國至漢初儒家文獻彙編，來源複雜，如海昏侯簡《禮記》類文獻形制、書體各異，有一部分（《中庸》《祭義》等）同《論語》相混雜，然也無法針對二《禮》給出更明確的來源，故不分，諸如此類。</p>
+                <p>出土文獻默認以後世通行字寫出寬式釋文，必要時以“原作某”、或括注釋文、或在注釋欄給出原始字形。《管子》《鶡冠子》等傳世文獻多有錯訛、增竄、脫漏，以<code>&lt;&gt;</code>表示訛字當本作某，<code>()</code>表示當讀作某，<code>{}</code>表示當補，<code>【】</code>表示當刪。</p>
+                <p><code>【X】</code>表示“訓作／意爲 X”，<code>{X}</code>表示中古通行寫法爲X的詞彙或標音（直音爲X或反切切語），<code>“X”</code>表示X這個字。用例：《管子·地員》“位土”之“位”即“湴”字之壞，“湴”字從“竝(替)”聲，讀作{埿}，訓爲【汙泥】。</p>
                 <details class="welcome-details">
                     <summary>《說文》</summary>
                     <p>《說文》的訓釋與字形說解含有大量漢儒重構成分，僅供參考。一般省略「從某，某聲」的字形說解部分，認爲能反映漢儒文字觀的，則酌情保留。</p>
@@ -199,9 +232,9 @@
                     <summary>《蒼頡篇》</summary>
                     <p>《蒼頡篇》有蒙書、詁書兩種。</p>
                     <ol class="welcome-list">
-                        <li>蒙書《蒼頡篇》是李斯《蒼頡篇》、趙高《爰歴篇》、胡毋敬《博學篇》合稱（55章），久佚，可從近來出土的簡牘復原大部，參看<a href="https://www.fdgwz.org.cn/Web/Show/11308">甘木《新編〈蒼頡篇〉釋文》</a><a href="https://www.fdgwz.org.cn/Web/Show/11307">《簡牘〈蒼頡篇〉校讀叢札》</a>及中引文。東漢以來與揚雄《訓纂篇》、賈魴《滂喜篇》各34章又合稱“三蒼”，如郭璞《三蒼解詁》等。</li>
-                        <li>詁書《蒼頡篇》散見於先宋注疏，現多稱作“古注本《蒼頡篇》”，是宣帝時爲緩解“《蒼頡》多古字，俗師失其讀”而依蒙書《蒼頡篇》逐字編著的杜林《蒼頡訓詁》。揚雄《訓纂篇》34章以蒙書《蒼頡篇》格式收集蒙書《蒼頡篇》未收字，揚雄《蒼頡訓纂》則是對蒙書《蒼頡篇》+《訓纂篇》整體所作的詁書，魏晉以來被吸收進古注本《蒼頡篇》。約三國後又有後人增補反切（如《玉篇》以來“詯<䛛>”字訓已佚，字韻書徑以反切“胡市<內>”爲訓）。《說文》訓釋與古注本《蒼頡篇》相似者不少，說解字形有引杜林、揚雄說者。古注本《蒼頡篇》後與郭璞《三蒼注》等書在內容上有所混淆，王國維《重輯蒼頡篇》等即不作區分。以上參看苗壯《古注本〈蒼頡篇〉考》。</li>
-                        <li>字典表凡例：《蒼頡》《爰歴》《博學》皆取篇首二字爲題，可從蒙書《蒼頡篇》復原本（主要參考<a href="https://www.fdgwz.org.cn/Web/Show/11308">甘木《新編〈蒼頡篇〉釋文》</a>）輕易分出，表中將徑直寫明。例如“貤”字：《爰歷篇》：“爰歷次貤，繼續前圖。”詁書《蒼頡篇》盡量注明出處，以「」表示。至於《說文》引杜林、揚雄說，因其主要爲說解字形，故不另列明，只隨《說文》正文寫出。</li>
+                        <li>蒙書《蒼頡篇》是李斯《蒼頡篇》、趙高《爰歷篇》、胡毋敬《博學篇》合稱（55章），久佚，可從近來出土的簡牘復原大部，參看<a href="https://www.fdgwz.org.cn/Web/Show/11308" target="_blank" rel="noopener noreferrer">甘木《新編〈蒼頡篇〉釋文》</a><a href="https://www.fdgwz.org.cn/Web/Show/11307" target="_blank" rel="noopener noreferrer">《簡牘〈蒼頡篇〉校讀叢札》</a>及中引文。東漢以來與揚雄《訓纂篇》、賈魴《滂喜篇》各34章又合稱“三蒼”，如郭璞《三蒼解詁》等。</li>
+                        <li>詁書《蒼頡篇》散見於先宋注疏，現多稱作“古注本《蒼頡篇》”，是宣帝時爲緩解“《蒼頡》多古字，俗師失其讀”而依蒙書《蒼頡篇》逐字編著的杜林《蒼頡訓詁》。揚雄《訓纂篇》34章以蒙書《蒼頡篇》格式收集蒙書《蒼頡篇》未收字，揚雄《蒼頡訓纂》則是對蒙書《蒼頡篇》+《訓纂篇》整體所作的詁書，魏晉以來被吸收進古注本《蒼頡篇》。約三國後又有後人增補反切（如《玉篇》以來“詯&lt;䛛&gt;”字訓已佚，字韻書徑以反切“胡市&lt;內&gt;”爲訓）。《說文》訓釋與古注本《蒼頡篇》相似者不少，說解字形有引杜林、揚雄說者。古注本《蒼頡篇》後與郭璞《三蒼注》等書在內容上有所混淆，王國維《重輯蒼頡篇》等即不作區分。以上參看苗壯《古注本〈蒼頡篇〉考》。</li>
+                        <li>字典表凡例：《蒼頡》《爰歷》《博學》皆取篇首二字爲題，可從蒙書《蒼頡篇》復原本（主要參考<a href="https://www.fdgwz.org.cn/Web/Show/11308" target="_blank" rel="noopener noreferrer">甘木《新編〈蒼頡篇〉釋文》</a>）輕易分出，表中將徑直寫明。例如“貤”字：《爰歷篇》：“爰歷次貤，繼續前圖。”詁書《蒼頡篇》盡量注明出處，以「」表示。至於《說文》引杜林、揚雄說，因其主要爲說解字形，故不另列明，只隨《說文》正文寫出。</li>
                     </ol>
                 </details>
             </section>
@@ -209,12 +242,7 @@
     </template>
 
     <footer class="site-footer">
-        <p id="dataUpdatedAt" class="data-updated-at" aria-live="polite">資料最後更新：讀取中…</p>
+        <p id="dataUpdatedAt" class="data-updated-at">資料最後更新：讀取中…</p>
     </footer>
-
-    <button id="backToTop" type="button" aria-label="回到搜索框" title="回到搜索框">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12V4M4 7l4-4 4 4"/></svg>
-        <span>搜索框</span>
-    </button>
 </body>
 </html>

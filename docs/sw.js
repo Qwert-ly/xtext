@@ -1,6 +1,8 @@
 const CACHE_PREFIX = 'pboc';
-const SHELL_CACHE = `${CACHE_PREFIX}-shell-v5`;
-const STATIC_CACHE = `${CACHE_PREFIX}-static-v11`;
+const APP_VERSION = 'v12';
+const SHELL_CACHE = `${CACHE_PREFIX}-shell-${APP_VERSION}`;
+const STATIC_CACHE = `${CACHE_PREFIX}-static-${APP_VERSION}`;
+const FONT_CACHE = `${CACHE_PREFIX}-fonts-v1`;
 const DICT_CACHE_PREFIX = `${CACHE_PREFIX}-dict`;
 
 const scopeUrl = new URL(self.registration.scope);
@@ -9,6 +11,7 @@ const SHELL_URLS = [BASE_PATH, `${BASE_PATH}index.html`];
 const STATIC_URLS = [
   `${BASE_PATH}styles.css`,
   `${BASE_PATH}script.js`,
+  `${BASE_PATH}vendor/html-to-image.min.js`,
   `${BASE_PATH}manifest.webmanifest`,
   `${BASE_PATH}icons/icon-192.png`,
   `${BASE_PATH}icons/icon-512.png`,
@@ -17,9 +20,6 @@ const STATIC_URLS = [
 ];
 
 const EXTERNAL_CACHE_HOSTS = new Set([
-  'fonts.googleapis.com',
-  'fonts.gstatic.com',
-  'cdnjs.cloudflare.com',
   'cdn.jsdelivr.net',
 ]);
 
@@ -57,29 +57,38 @@ async function staleWhileRevalidate(event, cacheName = STATIC_CACHE) {
   return fresh || Response.error();
 }
 
-async function cacheFirst(request) {
-  const cached = await caches.match(request);
+async function cacheFirst(request, cacheName = STATIC_CACHE) {
+  const cache = await caches.open(cacheName);
+  const cached = await cache.match(request);
   if (cached) return cached;
   const response = await fetch(request);
-  await putIfCacheable(STATIC_CACHE, request, response);
+  await putIfCacheable(cacheName, request, response);
   return response;
 }
 
+function isFontAsset(url) {
+  return /\.(?:woff2?|ttf|otf)$/i.test(url.pathname);
+}
+
 function isStaticAsset(url) {
-  return /\.(?:css|js|webmanifest|png|svg|ico|woff2?)$/i.test(url.pathname);
+  return /\.(?:css|js|webmanifest|png|svg|ico)$/i.test(url.pathname);
+}
+
+function freshRequests(urls) {
+  return urls.map(url => new Request(url, { cache: 'reload' }));
 }
 
 self.addEventListener('install', event => {
   event.waitUntil(
     Promise.all([
-      caches.open(SHELL_CACHE).then(cache => cache.addAll(SHELL_URLS)),
-      caches.open(STATIC_CACHE).then(cache => cache.addAll(STATIC_URLS)),
+      caches.open(SHELL_CACHE).then(cache => cache.addAll(freshRequests(SHELL_URLS))),
+      caches.open(STATIC_CACHE).then(cache => cache.addAll(freshRequests(STATIC_URLS))),
     ]).then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', event => {
-  const keep = new Set([SHELL_CACHE, STATIC_CACHE]);
+  const keep = new Set([SHELL_CACHE, STATIC_CACHE, FONT_CACHE]);
   event.waitUntil(
     caches.keys()
       .then(keys => Promise.all(
@@ -106,8 +115,13 @@ self.addEventListener('fetch', event => {
 
   if (url.origin !== self.location.origin) {
     if (EXTERNAL_CACHE_HOSTS.has(url.hostname)) {
-      event.respondWith(staleWhileRevalidate(event));
+      event.respondWith(isFontAsset(url) ? cacheFirst(request, FONT_CACHE) : staleWhileRevalidate(event, FONT_CACHE));
     }
+    return;
+  }
+
+  if (isFontAsset(url)) {
+    event.respondWith(cacheFirst(request, FONT_CACHE));
     return;
   }
 
