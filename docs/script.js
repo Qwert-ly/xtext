@@ -1,7 +1,6 @@
 const $ = id => document.getElementById(id);
 
 let dictData = [];
-const meaningIndex = new Map();
 const exactIndexes = { z: new Map(), p: new Map(), y: new Map(), a: new Map(), m: new Map() };
 const BASE_INDEX_KEYS = ['z', 'p', 'y', 'a'];
 const ALL_INDEX_KEYS = ['z', 'p', 'y', 'a', 'm'];
@@ -50,7 +49,6 @@ const URL_RE = /((?:https?:\/\/)?(?:www\.)?[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-
 const RICH_TOKEN_RE = /【[^【】\r\n]{1,40}】|\{[^{}\r\n]{1,20}\}/g;
 const BATCH_MAX_LENGTH = 5000;
 const REGEX_MAX_LEN = 100;
-const REGEX_TIMEOUT_MS = 2500;
 const DICT_STALL_TIMEOUT = 15000;
 const REDOS_PATTERN = /(\(.*\*.*\*|\(.*\+.*\+|\(\?=.*\*|\(\?!.*\*|(\.\*){3,}|\(\w+\+\)\+|\(\w+\*\)\+)/;
 
@@ -94,16 +92,17 @@ INITIAL_GROUP_DEFS.forEach(g => {
     });
 });
 
-const INITIAL_FEATURE_SETS = [
-    ['vson',   new Set(['m̥', 'n̥', 'l̥', 'r̥', 'j̊', 'ŋ̊', 'ẘ'])],
-    ['spref',  new Set(['st', 'sl', 'sj'])],
-    ['mpref',  new Set(['ml', 'mj'])],
-    ['cr',     new Set(['C.r'])],
-    ['kj',     new Set(['kj', 'kʰj'])],
-    ['asp',    new Set(['pʰ', 'tʰ', 'tsʰ', 'kʰ', 'kʰj', 'kʰw'])],
-    ['voiced', new Set(['b', 'd', 'dz', 'g', 'gw'])],
-    ['nasal',  new Set(['m', 'm̥', 'ml', 'mj', 'n', 'n̥', 'ŋ', 'ŋ̊', 'ŋw'])],
+const INITIAL_FEATURE_DEFS = [
+    { value: 'vson',   label: '清響音',      initials: ['m̥', 'n̥', 'l̥', 'r̥', 'j̊', 'ŋ̊', 'ẘ'] },
+    { value: 'spref',  label: 's-前綴組',   initials: ['st', 'sl', 'sj'], suffix: '-' },
+    { value: 'mpref',  label: 'm-前綴組',   initials: ['ml', 'mj'], suffix: '-' },
+    { value: 'cr',     label: 'C.r-特殊來母', initials: ['C.r'], suffix: '-' },
+    { value: 'kj',     label: 'k(ʰ)j-羊系', initials: ['kj', 'kʰj'], suffix: '-' },
+    { value: 'asp',    label: '送氣清音',    initials: ['pʰ', 'tʰ', 'tsʰ', 'kʰ', 'kʰj', 'kʰw'] },
+    { value: 'voiced', label: '全濁塞/塞擦', initials: ['b', 'd', 'dz', 'g', 'gw'] },
+    { value: 'nasal',  label: '鼻音',        initials: ['m', 'm̥', 'ml', 'mj', 'n', 'n̥', 'ŋ', 'ŋ̊', 'ŋw'] },
 ];
+const INITIAL_FEATURE_SETS = INITIAL_FEATURE_DEFS.map(f => [f.value, new Set(f.initials)]);
 
 const RHYME_KEYS = [
     'a', 'aŋ_ak', 'aj_as', 'ar', 'an_at', 'am_ap', 'aw_awk',
@@ -147,8 +146,6 @@ const MEDIAL_DEFS = [
     { key: 'phrr', code: 'ˤr', label: '非三等帶ˤr',    btnLabel: '非三等(ˤr)', short: 'ˤr' },
 ];
 const SYL_MED_OPTIONS = [{ val: 'all', label: '全部等第' }, ...MEDIAL_DEFS.map(m => ({ val: m.key, label: m.btnLabel }))];
-const VALID_SYL_VGROUPS = new Set(SYL_VGROUP_OPTIONS.map(o => o.val));
-const VALID_SYL_MEDS = new Set(SYL_MED_OPTIONS.map(o => o.val));
 
 const FILTER_GROUPS = [
     {
@@ -159,16 +156,11 @@ const FILTER_GROUPS = [
     {
         dim: 'feat',
         label: '聲母特徵',
-        options: [
-            { value: 'vson',   label: '清響音',      tip: 'm̥, n̥, l̥, r̥, j̊, ŋ̊, ẘ' },
-            { value: 'spref',  label: 's-前綴組',   tip: 'st-, sl-, sj-' },
-            { value: 'mpref',  label: 'm-前綴組',   tip: 'ml-, mj-' },
-            { value: 'cr',     label: 'C.r-特殊來母', tip: 'C.r-' },
-            { value: 'kj',     label: 'k(ʰ)j-羊系', tip: 'kj-, kʰj-' },
-            { value: 'asp',    label: '送氣清音',    tip: 'pʰ, tʰ, tsʰ, kʰ, kʰj, kʰw' },
-            { value: 'voiced', label: '全濁塞/塞擦', tip: 'b, d, dz, g, gw' },
-            { value: 'nasal',  label: '鼻音',        tip: 'm, m̥, n, n̥, ŋ, ŋ̊, ŋw' },
-        ],
+        options: INITIAL_FEATURE_DEFS.map(f => ({
+            value: f.value,
+            label: f.label,
+            tip: f.initials.map(s => `${s}${f.suffix || ''}`).join(', '),
+        })),
     },
     {
         dim: 'med',
@@ -258,6 +250,13 @@ const activeFilters = {
     coda: new Set(), tone: new Set(), att: new Set(),
 };
 let syllableGridCache = null;
+let syllableGridPaintPending = false;
+let syllableGridGen = 0;
+let syllableViewClock = 0;
+const SYLLABLE_HTML_CACHE_MAX = 6;
+const SYLLABLE_VIEW_CACHE_MAX = 3;
+// 不支持 content-visibility 的瀏覽器上隱藏的整表仍會參與排版，此時不緩存 DOM。
+const SYLLABLE_VIEW_CACHEABLE = Boolean(window.CSS?.supports?.('content-visibility', 'hidden'));
 let syllableSearchTimer = null;
 let syllableSearchComposing = false;
 const syllableTableState = {
@@ -273,19 +272,15 @@ let currentResults = [];
 let cachedSortedSource = null;
 let cachedSortedKey = null;
 let cachedSortedList = null;
-let searchRequestSeq = 0;
-let regexWorker = null;
-let regexWorkerUrl = null;
-let regexWorkerDictRef = null;
-let regexWorkerBusy = false;
-let regexWorkerTimer = null;
 let currentQuery = '';
 let currentMode = 'default';
 let currentSort = 'default';
 let currentPage = 1;
-let pendingUrlPage = 1;
 let pageSize = normalizePageSize(readStorage(PAGE_SIZE_STORAGE_KEY));
 let resultView = readStorage(VIEW_STORAGE_KEY) === 'table' ? 'table' : 'card';
+
+const cleanSpaces = s => String(s || '').replace(/\s+/g, ' ').trim();
+const clipText = (s, max) => s.length > max ? `${s.slice(0, max - 2).replace(/[，、；：\s]+$/, '')}…` : s;
 
 function escapeHtml(unsafe) {
     if (typeof unsafe !== 'string') return unsafe;
@@ -302,21 +297,14 @@ function readStorage(key, fallback = null) {
 }
 
 function writeStorage(key, value) {
-    try { localStorage.setItem(key, value); } catch (_e) {}
-}
-
-function removeStorage(key) {
-    try { localStorage.removeItem(key); } catch (_e) {}
+    try {
+        if (value == null) localStorage.removeItem(key);
+        else localStorage.setItem(key, value);
+    } catch (_e) {}
 }
 
 function getSystemTheme() {
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-}
-
-function getEffectiveTheme() {
-    const stored = readStorage(THEME_STORAGE_KEY);
-    if (stored === 'dark' || stored === 'light') return stored;
-    return getSystemTheme();
 }
 
 function applyTheme(theme, persist = false) {
@@ -329,13 +317,10 @@ function applyTheme(theme, persist = false) {
     document.querySelectorAll('meta[name="theme-color"]').forEach(meta => {
         meta.setAttribute('content', isDark ? '#1c1a17' : '#f7f3ee');
     });
-    if (persist) {
-        if (nextTheme === getSystemTheme()) removeStorage(THEME_STORAGE_KEY);
-        else writeStorage(THEME_STORAGE_KEY, nextTheme);
-    }
+    if (persist) writeStorage(THEME_STORAGE_KEY, nextTheme === getSystemTheme() ? null : nextTheme);
 }
 
-applyTheme(getEffectiveTheme());
+applyTheme(document.documentElement.dataset.theme || getSystemTheme());
 window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change', e => {
     if (!readStorage(THEME_STORAGE_KEY)) applyTheme(e.matches ? 'dark' : 'light');
 });
@@ -446,50 +431,19 @@ function buildBaseIndexes() {
     });
 }
 
-// 釋義倒排索引：字 → 含該字的條目下標（遞增）。此函數會被序列化注入 Worker，不可引用外部變量。
-function collectMeaningIndex(items) {
-    const temp = new Map();
-    const addText = (text, idx) => {
-        if (!text) return;
-        for (const ch of text) {
-            const list = temp.get(ch);
-            if (!list) temp.set(ch, [idx]);
-            else if (list[list.length - 1] !== idx) list.push(idx);
-        }
-    };
-    for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        const senses = item.d && item.d[1];
-        if (senses) {
-            for (let j = 0; j < senses.length; j++) addText(senses[j], i);
-        }
-        addText(item.n, i);
-    }
-    const index = new Map();
-    for (const [ch, list] of temp) index.set(ch, Int32Array.from(list));
-    return index;
-}
-
 function decodeExtraInWorker(buffer, compressed) {
-    const workerSrc = `
-        ${collectMeaningIndex.toString()}
-        self.onmessage = async ({ data: { buffer, compressed } }) => {
-            try {
-                let stream = new Response(buffer).body;
-                if (compressed) {
-                    if (typeof DecompressionStream === 'undefined') {
-                        throw new Error('NO_DECOMPRESSION_STREAM');
-                    }
-                    stream = stream.pipeThrough(new DecompressionStream('gzip'));
-                }
-                const extraData = JSON.parse(await new Response(stream).text());
-                const meaningIndex = Array.isArray(extraData) ? collectMeaningIndex(extraData) : new Map();
-                self.postMessage({ ok: true, extraData, meaningIndex });
-            } catch (err) {
-                self.postMessage({ ok: false, message: err && err.message ? err.message : String(err) });
+    const workerSrc = `self.onmessage = async ({ data: { buffer, compressed } }) => {
+        try {
+            let stream = new Response(buffer).body;
+            if (compressed) {
+                if (typeof DecompressionStream === 'undefined') throw new Error('NO_DECOMPRESSION_STREAM');
+                stream = stream.pipeThrough(new DecompressionStream('gzip'));
             }
-        };
-    `;
+            self.postMessage({ ok: true, data: JSON.parse(await new Response(stream).text()) });
+        } catch (err) {
+            self.postMessage({ ok: false, message: err && err.message ? err.message : String(err) });
+        }
+    };`;
     const blobUrl = URL.createObjectURL(new Blob([workerSrc], { type: 'application/javascript' }));
     return new Promise((resolve, reject) => {
         let worker;
@@ -506,7 +460,7 @@ function decodeExtraInWorker(buffer, compressed) {
         };
         worker.onmessage = ({ data }) => {
             cleanup();
-            if (data?.ok) resolve(data);
+            if (data?.ok) resolve(data.data);
             else reject(new Error(data?.message || 'Worker 解析失敗'));
         };
         worker.onerror = err => {
@@ -527,17 +481,9 @@ function appendUnique(target, seen, items) {
     });
 }
 
-function regexMatches(regex, ...values) {
-    return values.some(value => {
-        if (!value) return false;
-        regex.lastIndex = 0;
-        return regex.test(value);
-    });
-}
-
-function responseBodyIsAlreadyDecoded(response) {
+function isCompressed(response) {
     const encoding = response.headers.get('content-encoding');
-    return !!encoding && encoding.toLowerCase() !== 'identity';
+    return !encoding || encoding.toLowerCase() === 'identity';
 }
 
 function formatProgress(loaded, total) {
@@ -545,8 +491,7 @@ function formatProgress(loaded, total) {
 }
 
 function bodyWithProgress(response, progressCallback, stallMs = DICT_STALL_TIMEOUT) {
-    if (!response.body) return response.body;
-    if (!progressCallback && !(stallMs > 0)) return response.body;
+    if (!response.body || (!progressCallback && !(stallMs > 0))) return response.body;
     const total = parseInt(response.headers.get('content-length'), 10) || 0;
     let loaded = 0;
     let timer = null;
@@ -570,11 +515,6 @@ function bodyWithProgress(response, progressCallback, stallMs = DICT_STALL_TIMEO
         flush() { clear(); },
         cancel() { clear(); },
     }));
-}
-
-async function readResponseBuffer(response, progressCallback) {
-    if (!response.body) return response.arrayBuffer();
-    return new Response(bodyWithProgress(response, progressCallback)).arrayBuffer();
 }
 
 async function streamAndParseJson(response, progressCallback, { compressed = false } = {}) {
@@ -624,31 +564,19 @@ async function readCachedDictionarySource() {
             !state.cacheName.startsWith(DICT_RELEASE_PREFIX)) {
             return null;
         }
-        try {
-            const cache = await caches.open(state.cacheName);
-            const responses = await Promise.all(DICT_URLS.map(url => cache.match(url)));
-            if (responses.some(response => !response)) return null;
-            const baseResponse = responses[0];
-            const baseData = await streamAndParseJson(
-                baseResponse.clone(), null, { compressed: !responseBodyIsAlreadyDecoded(baseResponse) }
-            );
-            if (!Array.isArray(baseData) || !baseData.length) {
-                throw new Error('本地基礎字庫無效');
-            }
-            return {
-                ...state,
-                fromCache: true,
-                responses: new Map(DICT_URLS.map((url, i) => [url, responses[i]])),
-                data: new Map([[DICT_URLS[0], baseData]]),
-                pendingFetches: new Map(),
-            };
-        } catch (error) {
-            console.warn('本地字庫無法讀取，將嘗試重新下載:', error);
-        }
+        const cache = await caches.open(state.cacheName);
+        const responses = await Promise.all(DICT_URLS.map(url => cache.match(url)));
+        if (responses.some(r => !r)) return null;
+        return {
+            ...state,
+            fromCache: true,
+            responses: new Map(DICT_URLS.map((url, i) => [url, responses[i]])),
+            pendingFetches: new Map(),
+        };
     } catch (error) {
         console.warn('瀏覽器無法開啟字庫緩存:', error);
+        return null;
     }
-    return null;
 }
 
 function createDictionarySource(release) {
@@ -657,7 +585,6 @@ function createDictionarySource(release) {
         cacheName: `${DICT_RELEASE_PREFIX}${release.version}`,
         fromCache: false,
         responses: new Map(),
-        data: new Map(),
         pendingFetches: new Map(),
     };
 }
@@ -696,75 +623,60 @@ function getSourceUpdatedAt(url, source) {
     return Date.parse(source.updatedAt) || Date.parse(source.responses.get(url)?.headers.get('last-modified') || '') || null;
 }
 
-async function fetchGzJson(url, progressCallback, source) {
-    if (!source.data.has(url)) {
-        const response = await getGzResponse(url, source);
-        source.data.set(url, await streamAndParseJson(response, progressCallback, {
-            compressed: !responseBodyIsAlreadyDecoded(response),
-        }));
-    }
-    return { data: source.data.get(url), fromCache: source.fromCache, updatedAt: getSourceUpdatedAt(url, source) };
-}
-
-async function fetchExtraDataAndIndex(progressCallback, source, onDecodeStart = null) {
-    const url = 'extra.json.gz';
+async function loadGzJson(url, source, progressCallback = null, { inWorker = false, onDecodeStart = null } = {}) {
     const response = await getGzResponse(url, source);
-    const compressed = !responseBodyIsAlreadyDecoded(response);
-    const updatedAt = getSourceUpdatedAt(url, source);
-
-    if (typeof Worker === 'function' && typeof Blob === 'function') {
+    const compressed = isCompressed(response);
+    let data;
+    if (inWorker && typeof Worker === 'function' && typeof Blob === 'function') {
         try {
-            const buffer = await readResponseBuffer(response, progressCallback);
+            const buffer = await (response.body
+                ? new Response(bodyWithProgress(response, progressCallback)).arrayBuffer()
+                : response.arrayBuffer());
             if (onDecodeStart) onDecodeStart();
-            const result = await decodeExtraInWorker(buffer, compressed);
-            if (result) {
-                source.data.set(url, result.extraData);
-                return { data: result.extraData, workerMeaningIndex: result.meaningIndex, fromCache: source.fromCache, updatedAt };
-            }
+            data = await decodeExtraInWorker(buffer, compressed);
         } catch (err) {
             console.warn('Worker 解析失敗，回退主線程解析:', err);
             const retryResp = source.responses.get(url)?.clone();
-            if (retryResp) {
-                const data = await streamAndParseJson(retryResp, null, { compressed: !responseBodyIsAlreadyDecoded(retryResp) });
-                source.data.set(url, data);
-                return { data, workerMeaningIndex: null, fromCache: source.fromCache, updatedAt };
-            }
-            throw err;
+            if (!retryResp) throw err;
+            data = await streamAndParseJson(retryResp, null, { compressed: isCompressed(retryResp) });
         }
+    } else {
+        data = await streamAndParseJson(response, progressCallback, { compressed });
     }
+    return { data, updatedAt: getSourceUpdatedAt(url, source) };
+}
 
-    const data = await streamAndParseJson(response, progressCallback, { compressed });
-    source.data.set(url, data);
-    return { data, workerMeaningIndex: null, fromCache: source.fromCache, updatedAt };
+async function cleanupOldDictCaches(keepCacheName) {
+    try {
+        const keys = await caches.keys();
+        await Promise.all(
+            keys.filter(k => k.startsWith(DICT_RELEASE_PREFIX) && k !== keepCacheName)
+                .map(k => caches.delete(k))
+        );
+    } catch (_e) {}
 }
 
 async function saveDictionaryState(source) {
-    const writeState = async () => {
-        const cache = await caches.open(DICT_CACHE);
-        let current;
-        try { current = await (await cache.match(DICT_VERSION_URL))?.json(); } catch (_error) {}
-        // 另一分頁可能已完成更新，較慢返回的舊版本檢查不能將它覆蓋。
-        if (Date.parse(current?.updatedAt) > Date.parse(source.updatedAt)) return false;
-        await cache.put(DICT_VERSION_URL, new Response(JSON.stringify({
-            version: source.version,
-            updatedAt: source.updatedAt,
-            cacheName: source.cacheName,
-            checkedAt: Date.now(),
-        }), { headers: { 'Content-Type': 'application/json' } }));
-        return true;
-    };
-    return navigator.locks?.request
-        ? navigator.locks.request(`${DICT_CACHE}:${new URL(DICT_VERSION_URL, document.baseURI)}`, writeState)
-        : writeState();
+    const cache = await caches.open(DICT_CACHE);
+    let current;
+    try { current = await (await cache.match(DICT_VERSION_URL))?.json(); } catch (_error) {}
+    if (Date.parse(current?.updatedAt) > Date.parse(source.updatedAt)) return false;
+    await cache.put(DICT_VERSION_URL, new Response(JSON.stringify({
+        version: source.version,
+        updatedAt: source.updatedAt,
+        cacheName: source.cacheName,
+        checkedAt: Date.now(),
+    }), { headers: { 'Content-Type': 'application/json' } }));
+    cleanupOldDictCaches(source.cacheName);
+    return true;
 }
 
-async function saveDictionarySource(source) {
+async function saveDictionarySource(source, baseData, extraData) {
     if (!('caches' in window)) return false;
-    validateDictionaryPair(...DICT_URLS.map(url => source.data.get(url)));
+    validateDictionaryPair(baseData, extraData);
     try {
         const cache = await caches.open(source.cacheName);
         await Promise.all(DICT_URLS.map(url => cache.put(url, source.responses.get(url).clone())));
-        // 先存齊兩份資料，最後才切換指標；下載或寫入失敗時繼續使用完整舊版。
         return await saveDictionaryState(source);
     } catch (error) {
         console.warn('字庫已載入，但本地保存失敗:', error);
@@ -787,13 +699,9 @@ async function checkDictionaryCacheRefresh(source) {
         await saveDictionaryState(source);
         return;
     }
-
     const next = createDictionarySource(release);
-    await Promise.all(DICT_URLS.map(url => fetchGzJson(url, null, next)));
-    validateDictionaryPair(...DICT_URLS.map(url => next.data.get(url)));
-    // 若下載期間又發佈了新版，不提交可能來自不同發佈批次的檔案。
-    if ((await fetchDictionaryVersion()).version !== release.version) return;
-    if (await saveDictionarySource(next)) showUpdateNotification();
+    const [baseRes, extraRes] = await Promise.all(DICT_URLS.map(url => loadGzJson(url, next)));
+    if (await saveDictionarySource(next, baseRes.data, extraRes.data)) showUpdateNotification();
 }
 
 function requestDictionaryPersistence() {
@@ -969,14 +877,25 @@ function getSearchInputValue() {
 
 function setSearchInputValue(val, { all = false } = {}) {
     const str = String(val ?? '');
+    // 值相同時不重新賦值，以免清掉瀏覽器的撤銷記錄。
+    const assign = el => { if (el && el.value !== str) el.value = str; };
     if (all) {
-        if ($('searchInput')) $('searchInput').value = str;
-        if ($('batchInput')) $('batchInput').value = str;
+        assign($('searchInput'));
+        assign($('batchInput'));
     } else {
-        const active = getActiveInput();
-        if (active) active.value = str;
+        assign(getActiveInput());
     }
     syncClearButton();
+}
+
+// 以編輯操作清空輸入框，保留撤銷記錄，誤清後可用 Ctrl+Z 恢復。
+function clearInputUndoable(el) {
+    if (!el?.value) return;
+    el.focus();
+    el.select();
+    let ok = false;
+    try { ok = document.execCommand('delete'); } catch (_e) { ok = false; }
+    if (!ok || el.value) el.value = '';
 }
 
 function clearRegexError() {
@@ -985,11 +904,6 @@ function clearRegexError() {
         div.hidden = true;
         div.textContent = '';
     }
-}
-
-function showWelcomeView() {
-    renderWelcomePage();
-    renderSearchHistory();
 }
 
 function setLoadProgress(percent = null) {
@@ -1024,7 +938,11 @@ function syncBatchCharCount() {
 
 function syncClearButton() {
     const hasText = Boolean(getSearchInputValue().length);
-    if ($('clearSearchBtn')) $('clearSearchBtn').hidden = !hasText;
+    const clearBtn = $('clearSearchBtn');
+    if (clearBtn) {
+        clearBtn.hidden = !hasText;
+        clearBtn.title = getSelectedMode() === 'batch' ? '清空輸入（可用 Ctrl+Z 恢復）' : '清空輸入 (Esc)';
+    }
     const sampleBtn = $('fillSampleBtn');
     if (sampleBtn) {
         const def = MODE_DEFAULTS[getSelectedMode()] || MODE_DEFAULTS.default;
@@ -1067,42 +985,11 @@ function hasActiveFilters() {
     return getActiveFilterCount() > 0;
 }
 
-function clearAllFilters(rerender = true, replaceUrl = false) {
+function clearAllFilters(rerender = true, closePanel = false) {
     for (const set of Object.values(activeFilters)) set.clear();
-    syncFilterToggleButton();
-    if (filterPanelOpen) renderPhonologyFilterPanel();
-    if (rerender) searchDict(true, { replaceUrl });
-}
-
-function serializeActiveFilters() {
-    const out = {};
-    let any = false;
-    for (const [dim, set] of Object.entries(activeFilters)) {
-        if (set.size) {
-            out[dim] = Array.from(set).sort();
-            any = true;
-        }
-    }
-    return any ? out : null;
-}
-
-function restoreActiveFilters(filtersObj) {
-    for (const set of Object.values(activeFilters)) set.clear();
-    if (filtersObj && typeof filtersObj === 'object') {
-        for (const [dim, vals] of Object.entries(filtersObj)) {
-            const set = activeFilters[dim];
-            if (set && Array.isArray(vals)) {
-                vals.forEach(v => { if (v) set.add(String(v)); });
-            }
-        }
-    }
-    filterPanelOpen = hasActiveFilters();
+    if (closePanel) filterPanelOpen = false;
     renderPhonologyFilterPanel();
-}
-
-function filtersSignature(filtersObj) {
-    if (!filtersObj || typeof filtersObj !== 'object') return '';
-    return Object.keys(filtersObj).sort().map(k => `${k}:${(filtersObj[k] || []).join(',')}`).join('|');
+    if (rerender) searchDict(false);
 }
 
 function itemMatchesPhonologyFilters(item) {
@@ -1149,44 +1036,34 @@ function renderPhonologyFilterPanel() {
     syncFilterToggleButton();
     if (hideFilter || !filterPanelOpen) return;
 
-    const count = getActiveFilterCount();
-    if (!panel.querySelector('.filter-groups-body')) {
-        const rowsHtml = FILTER_GROUPS.map(group => {
-            const set = activeFilters[group.dim];
-            const pillsHtml = group.options.map(opt => {
-                const active = set.has(opt.value);
-                return `<button type="button" class="filter-pill${active ? ' is-selected' : ''}"
-                    data-filter-dim="${escapeHtml(group.dim)}"
-                    data-filter-val="${escapeHtml(opt.value)}"
-                    ${opt.tip ? `title="${escapeHtml(opt.tip)}"` : ''}>${escapeHtml(opt.label)}</button>`;
-            }).join('');
-            return `
-                <div class="filter-group-row">
-                    <span class="filter-group-label">${escapeHtml(group.label)}</span>
-                    <div class="filter-pills-wrap">${pillsHtml}</div>
-                </div>`;
-        }).join('');
+    if (!panel.firstElementChild) {
+        const rowsHtml = FILTER_GROUPS.map(group => `
+            <div class="filter-group-row">
+                <span class="filter-group-label">${escapeHtml(group.label)}</span>
+                <div class="filter-pills-wrap">${group.options.map(opt =>
+                    `<button type="button" class="filter-pill" data-filter-dim="${escapeHtml(group.dim)}" data-filter-val="${escapeHtml(opt.value)}"${opt.tip ? ` title="${escapeHtml(opt.tip)}"` : ''}>${escapeHtml(opt.label)}</button>`
+                ).join('')}</div>
+            </div>`).join('');
 
         panel.innerHTML = `
-            <div class="filter-panel-header">
+            <div class="panel-header">
                 <div class="filter-panel-title-wrap">
                     <span class="filter-panel-title">音韻條件組合篩選</span>
                     <span class="filter-panel-hint">同維度內為“或”，跨維度為“且”；可不輸入關鍵字直接篩選全字庫</span>
                 </div>
                 <div class="filter-panel-actions">
-                    <button type="button" class="filter-reset-btn" data-filter-action="reset"${count === 0 ? ' hidden' : ''}>重置全部 (${count})</button>
-                    <button type="button" class="filter-close-btn" data-filter-action="close">收起 ▴</button>
+                    <button type="button" class="btn-outline is-danger" data-filter-action="reset" hidden></button>
+                    <button type="button" class="btn-outline" data-filter-action="close">收起 ▴</button>
                 </div>
             </div>
             <div class="filter-groups-body">${rowsHtml}</div>`;
-        return;
     }
 
+    const count = getActiveFilterCount();
     panel.querySelectorAll('.filter-pill[data-filter-dim]').forEach(pill => {
-        const active = activeFilters[pill.dataset.filterDim]?.has(pill.dataset.filterVal) || false;
-        pill.classList.toggle('is-selected', active);
+        pill.classList.toggle('is-active', Boolean(activeFilters[pill.dataset.filterDim]?.has(pill.dataset.filterVal)));
     });
-    const resetBtn = panel.querySelector('.filter-reset-btn');
+    const resetBtn = panel.querySelector('[data-filter-action="reset"]');
     if (resetBtn) {
         resetBtn.hidden = count === 0;
         resetBtn.textContent = `重置全部 (${count})`;
@@ -1203,39 +1080,38 @@ function syncNavButtons() {
     const isWelcome = !isSyllable && !currentQuery && !hasActiveFilters();
     document.body.classList.toggle('is-syllable-view', isSyllable);
     for (const [id, active] of [['welcomeBtn', isWelcome], ['syllableTableBtn', isSyllable]]) {
-        const btn = $(id);
-        if (!btn) continue;
-        btn.classList.toggle('is-active', active);
+        $(id)?.classList.toggle('is-active', active);
     }
     renderPhonologyFilterPanel();
 }
 
-function resetToWelcome(focusInput = false) {
-    searchRequestSeq++;
-    activePageView = 'dict';
+function resetPendingSearch() {
     isSampleQuery = false;
     pendingUserSearch = false;
     const btn = $('searchBtn');
     if (!dictionaryReady && btn?.dataset.action === 'loading') btn.textContent = '加載中…';
+}
+
+function resetToWelcome(focusInput = false) {
+    activePageView = 'dict';
+    resetPendingSearch();
     setSearchInputValue('', { all: true });
     currentQuery = '';
     currentResults = [];
     _batchState = null;
-    clearAllFilters(false);
+    clearAllFilters(false, true);
     clearRegexError();
     updateSearchUrl();
     syncNavButtons();
-    showWelcomeView();
+    renderWelcomePage(true);
     if (focusInput) getActiveInput()?.focus();
 }
 
 function clearSearchInputOnly(focusInput = true) {
-    isSampleQuery = false;
-    pendingUserSearch = false;
-    const btn = $('searchBtn');
-    if (!dictionaryReady && btn?.dataset.action === 'loading') btn.textContent = '加載中…';
-    setSearchInputValue('');
+    clearInputUndoable(getActiveInput());
     if (getSelectedMode() !== 'batch' && hasActiveFilters()) {
+        resetPendingSearch();
+        setSearchInputValue('');
         searchDict(true);
         if (focusInput) getActiveInput()?.focus();
     } else {
@@ -1244,7 +1120,6 @@ function clearSearchInputOnly(focusInput = true) {
 }
 
 function openSyllableTableView(updateUrl = true) {
-    searchRequestSeq++;
     activePageView = 'syllable';
     $('searchHistory')?.replaceChildren();
     clearRegexError();
@@ -1262,11 +1137,11 @@ function setSearchMode(mode) {
     syncSearchModeUI();
 }
 
-function applySearch(query, mode, scrollTop = false, filters = undefined) {
+function applySearch(query, mode, scrollTop = false, { clearFilters = false } = {}) {
     activePageView = 'dict';
     isSampleQuery = false;
+    if (clearFilters) clearAllFilters(false, true);
     setSearchMode(mode);
-    if (filters !== undefined) restoreActiveFilters(filters);
     setSearchInputValue(query);
     searchDict(true, { recordHistory: true });
     if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1299,15 +1174,13 @@ function syncSearchModeUI() {
     syncClearButton();
 }
 
-function revealInspector(selector) {
-    document.querySelector(selector)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+function revealInspector() {
+    document.querySelector('.inspector-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
-function updateSyllableState(patch, { scrollInspector = false } = {}) {
+function updateSyllableState(patch) {
     Object.assign(syllableTableState, patch);
     renderSyllableTable();
-    updateSearchUrl({ replace: true });
-    if (scrollInspector) revealInspector('.syllable-inspector');
 }
 
 function selectSyllableCell(key, { scrollInspector = false } = {}) {
@@ -1317,19 +1190,48 @@ function selectSyllableCell(key, { scrollInspector = false } = {}) {
     const resultsDiv = $('results');
     const slot = $('syllableInspectorSlot');
     if (resultsDiv && slot) {
-        resultsDiv.querySelectorAll('.syl-cell.is-selected').forEach(el => el.classList.remove('is-selected'));
-        if (nextKey) {
-            resultsDiv.querySelectorAll('.syl-cell-btn[data-syl-cell]').forEach(el => {
-                if (el.dataset.sylCell === nextKey) el.closest('.syl-cell')?.classList.add('is-selected');
-            });
-        }
+        markActiveSyllableCell(resultsDiv);
         const { cells } = buildSyllableGrid();
         slot.innerHTML = renderSyllableInspector(nextKey ? cells.get(nextKey) : null);
     } else {
         renderSyllableTable();
     }
-    updateSearchUrl({ replace: true });
-    if (scrollInspector && nextKey) revealInspector('.syllable-inspector');
+    if (scrollInspector && nextKey) revealInspector();
+}
+
+function renderOptionButtons(options, current, attr) {
+    return options.map(({ val, label, title }) =>
+        `<button type="button" class="${current === val ? 'is-active' : ''}" data-${attr}="${val}"${title ? ` title="${escapeHtml(title)}"` : ''}>${escapeHtml(label)}</button>`
+    ).join('');
+}
+
+function formatBatchRubyTitle(row, chosen, rhymeGroup) {
+    return [
+        row.items.length > 1 ? `多音字（共${row.items.length}音）` : '點擊查看釋義',
+        rhymeGroup ? `韻群 ${rhymeGroup.tag} (${rhymeGroup.label})` : '',
+        chosen.a ? `諧聲域 ${chosen.a}` : '',
+    ].filter(Boolean).join('-');
+}
+
+function setSlotHtml(slot, html, noAnim = false) {
+    if (!slot) return;
+    slot.innerHTML = html;
+    if (noAnim) slot.firstElementChild?.classList.add('no-anim');
+}
+
+function updateBatchPassageDom(state) {
+    const passageBody = document.querySelector('.batch-passage-body');
+    if (!state || !passageBody) return false;
+    const prevScrollTop = passageBody.scrollTop;
+    const focusedOcc = passageBody.contains(document.activeElement)
+        ? document.activeElement.closest('.ruby-char[data-occ-idx]')?.dataset.occIdx
+        : null;
+    passageBody.innerHTML = renderBatchPassageLines(state, state.rhymeAnalysis);
+    passageBody.scrollTop = prevScrollTop;
+    if (focusedOcc != null) {
+        passageBody.querySelector(`.ruby-char[data-occ-idx="${focusedOcc}"]`)?.focus({ preventScroll: true });
+    }
+    return true;
 }
 
 function toggleBatchOcc(occIdx) {
@@ -1338,28 +1240,9 @@ function toggleBatchOcc(occIdx) {
     _batchState.activeOcc = nextOcc;
 
     const slot = $('batchInspectorSlot');
-    const passageBody = document.querySelector('.batch-passage-body');
-    if (slot && passageBody) {
-        const hadInspector = Boolean(slot.firstElementChild);
-        slot.innerHTML = renderBatchInspector(_batchState);
-        if (hadInspector) slot.firstElementChild?.classList.add('no-anim');
-        const activeItem = nextOcc != null ? getChosenReadingItem(_batchState.rows[nextOcc], _batchState.selections) : null;
-        const activeRhyme = batchRhymeMode !== 'off' ? activeItem?._ph?.broadRhyme || null : null;
-        const activeDomain = batchRhymeMode !== 'off' ? activeItem?.a || null : null;
-
-        passageBody.querySelectorAll('.ruby-char[data-occ-idx]').forEach(el => {
-            const idx = parseInt(el.dataset.occIdx, 10);
-            const isActive = idx === nextOcc;
-            el.classList.toggle('is-active', isActive);
-            if (isActive || (!activeRhyme && !activeDomain)) {
-                el.classList.remove('is-peer-rhyme', 'is-peer-domain');
-            } else {
-                const chosen = getChosenReadingItem(_batchState.rows[idx], _batchState.selections);
-                el.classList.toggle('is-peer-rhyme', Boolean(activeRhyme && chosen?._ph?.broadRhyme === activeRhyme));
-                el.classList.toggle('is-peer-domain', Boolean(activeDomain && chosen?.a === activeDomain));
-            }
-        });
-        if (nextOcc != null) revealInspector('.batch-inspector');
+    if (slot && updateBatchPassageDom(_batchState)) {
+        setSlotHtml(slot, renderBatchInspector(_batchState), Boolean(slot.firstElementChild));
+        if (nextOcc != null) revealInspector();
     } else {
         renderBatchResults(_batchState.text);
     }
@@ -1367,81 +1250,25 @@ function toggleBatchOcc(occIdx) {
 
 function applyBatchReading(occIdx, rIdx, allChar = null) {
     if (!_batchState) return;
-    const changedOccs = new Set();
     if (allChar) {
         _batchState.rows.forEach(row => {
-            if (row.char === allChar) {
-                _batchState.selections.set(row.occIdx, rIdx);
-                changedOccs.add(row.occIdx);
-            }
+            if (row.char === allChar) _batchState.selections.set(row.occIdx, rIdx);
         });
     } else if (Number.isFinite(occIdx)) {
         _batchState.selections.set(occIdx, rIdx);
-        changedOccs.add(occIdx);
     }
 
     const rhymeSlot = $('batchRhymeSlot');
     const inspSlot = $('batchInspectorSlot');
-    const passageBody = document.querySelector('.batch-passage-body');
-    if (rhymeSlot && inspSlot && passageBody) {
+    if (rhymeSlot && inspSlot && document.querySelector('.batch-passage-body')) {
         const rhymeAnalysis = analyzeBatchRhymes(_batchState);
         if (batchActiveRhymeKey && !rhymeAnalysis?.groups.some(g => g.key === batchActiveRhymeKey)) {
             batchActiveRhymeKey = null;
         }
-        rhymeSlot.innerHTML = renderBatchRhymeSummary(rhymeAnalysis);
-        rhymeSlot.firstElementChild?.classList.add('no-anim');
-        inspSlot.innerHTML = renderBatchInspector(_batchState);
-        inspSlot.firstElementChild?.classList.add('no-anim');
-
-        const { rows, selections, activeOcc } = _batchState;
-        const activePh = rhymeAnalysis?.activePh || null;
-        const activeDomain = rhymeAnalysis?.activeDomain || null;
-
-        passageBody.querySelectorAll('.ruby-char[data-occ-idx]').forEach(el => {
-            const idx = parseInt(el.dataset.occIdx, 10);
-            const row = rows[idx];
-            const chosen = getChosenReadingItem(row, selections);
-            if (!chosen) return;
-
-            const rhymeGroup = rhymeAnalysis?.occToGroup.get(idx) || null;
-            const prevRhymeKey = el.dataset.rhymeKey || null;
-            const nextRhymeKey = rhymeGroup ? rhymeGroup.key : null;
-
-            if (changedOccs.has(idx)) {
-                const rt = el.querySelector('rt');
-                if (rt) rt.textContent = chosen[batchRubyField] || '—';
-                el.classList.add('is-custom');
-            }
-            if (changedOccs.has(idx) || prevRhymeKey !== nextRhymeKey) {
-                const tipParts = [
-                    row.items.length > 1 ? `多音字（共${row.items.length}音）` : '點擊查看釋義',
-                    rhymeGroup ? `韻群 ${rhymeGroup.tag} (${rhymeGroup.label})` : '',
-                    chosen.a ? `諧聲域 ${chosen.a}` : '',
-                ].filter(Boolean);
-                el.title = tipParts.join('-');
-            }
-
-            el.classList.remove('is-rhyme', ...RHYME_COLOR_CLASSES);
-            let sup = el.querySelector('.rhyme-sup-tag');
-            if (rhymeGroup) {
-                el.classList.add('is-rhyme', rhymeGroup.colorClass);
-                el.dataset.rhymeKey = rhymeGroup.key;
-                if (!sup) {
-                    sup = document.createElement('sup');
-                    sup.className = 'rhyme-sup-tag';
-                    el.insertBefore(sup, el.querySelector('rt'));
-                }
-                if (sup.textContent !== rhymeGroup.tag) sup.textContent = rhymeGroup.tag;
-            } else {
-                delete el.dataset.rhymeKey;
-                if (sup) sup.remove();
-            }
-
-            const isPeer = activeOcc !== idx;
-            el.classList.toggle('is-rhyme-dimmed', Boolean(batchActiveRhymeKey && nextRhymeKey !== batchActiveRhymeKey));
-            el.classList.toggle('is-peer-rhyme', Boolean(isPeer && activePh && chosen._ph?.broadRhyme === activePh.broadRhyme));
-            el.classList.toggle('is-peer-domain', Boolean(isPeer && activeDomain && chosen.a === activeDomain));
-        });
+        _batchState.rhymeAnalysis = rhymeAnalysis;
+        setSlotHtml(rhymeSlot, renderBatchRhymeSummary(rhymeAnalysis), true);
+        setSlotHtml(inspSlot, renderBatchInspector(_batchState), true);
+        updateBatchPassageDom(_batchState);
     } else {
         const prevScrollY = window.scrollY;
         renderBatchResults(_batchState.text);
@@ -1454,17 +1281,10 @@ function applyBatchReading(occIdx, rIdx, allChar = null) {
 }
 
 function syncBatchRubyFieldInPlace() {
-    if (!_batchState) return;
-    const { rows, selections } = _batchState;
     document.querySelectorAll('[data-batch-ruby]').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.batchRuby === batchRubyField);
+        btn.classList.toggle('is-active', btn.dataset.batchRuby === batchRubyField);
     });
-    document.querySelectorAll('.batch-passage-body .ruby-char[data-occ-idx]').forEach(el => {
-        const idx = parseInt(el.dataset.occIdx, 10);
-        const chosen = getChosenReadingItem(rows[idx], selections);
-        const rt = el.querySelector('rt');
-        if (rt && chosen) rt.textContent = chosen[batchRubyField] || '—';
-    });
+    updateBatchPassageDom(_batchState);
 }
 
 function syncBatchRhymeFilterInPlace() {
@@ -1474,10 +1294,7 @@ function syncBatchRhymeFilterInPlace() {
     });
     const resetBtn = document.querySelector('[data-rhyme-group-reset]');
     if (resetBtn) resetBtn.hidden = !activeKey;
-    document.querySelectorAll('.batch-passage-body .ruby-char[data-occ-idx]').forEach(el => {
-        const key = el.dataset.rhymeKey || null;
-        el.classList.toggle('is-rhyme-dimmed', Boolean(activeKey && key !== activeKey));
-    });
+    updateBatchPassageDom(_batchState);
 }
 
 function copyBatchOutput(format, btn) {
@@ -1636,13 +1453,14 @@ function updateDataUpdatedAt(timestamps) {
         : '資料最後更新：無法取得';
 }
 
-function renderWelcomePage() {
+function renderWelcomePage(withHistory = false) {
     const resultsDiv = $('results');
     const template = $('welcomeTemplate');
     if (!resultsDiv || !template) return;
 
     syncLayoutWidth(false);
     resultsDiv.replaceChildren(template.content.cloneNode(true));
+    if (withHistory) renderSearchHistory();
 }
 
 async function initDictionary() {
@@ -1654,6 +1472,10 @@ async function initDictionary() {
     const status = $('extraStatus');
     let source;
     let baseUpdatedAt = null;
+    const onBaseProgress = (loaded, total) => {
+        input.placeholder = `下載基礎字庫… ${formatProgress(loaded, total)}`;
+        setLoadProgress(total ? Math.round((loaded / total) * 100) : null);
+    };
 
     try {
         if (!dictionaryReady) {
@@ -1668,13 +1490,22 @@ async function initDictionary() {
 
         if (!dictionaryReady) {
             input.placeholder = source.fromCache ? '讀取本地基礎字庫…' : '下載基礎字庫…';
-            const { data: baseData, updatedAt } = await fetchGzJson('base.json.gz', (loaded, total) => {
-                input.placeholder = `下載基礎字庫… ${formatProgress(loaded, total)}`;
-                setLoadProgress(total ? Math.round((loaded / total) * 100) : null);
-            }, source);
-            baseUpdatedAt = updatedAt;
+            let baseResult;
+            try {
+                baseResult = await loadGzJson('base.json.gz', source, onBaseProgress);
+                if (!Array.isArray(baseResult.data) || !baseResult.data.length) throw new Error('基礎字庫無效');
+            } catch (cacheErr) {
+                if (!source.fromCache) throw cacheErr;
+                console.warn('本地基礎字庫無效，重新下載:', cacheErr);
+                source = createDictionarySource(await fetchDictionaryVersion());
+                prefetchGzResponse('extra.json.gz', source);
+                input.placeholder = '重新下載基礎字庫…';
+                baseResult = await loadGzJson('base.json.gz', source, onBaseProgress);
+                if (!Array.isArray(baseResult.data) || !baseResult.data.length) throw new Error('基礎字庫無效');
+            }
+            baseUpdatedAt = baseResult.updatedAt;
             updateDataUpdatedAt([baseUpdatedAt]);
-            dictData = baseData;
+            dictData = baseResult.data;
             buildBaseIndexes();
             dictionaryReady = true;
             setLoadProgress(false);
@@ -1715,7 +1546,7 @@ async function initDictionary() {
         status.classList.toggle('is-error', isError);
     };
     const onExtraProgress = (loaded, total) => setStatus(`下載釋義與注釋… ${formatProgress(loaded, total)}`);
-    const onExtraDecode = () => setStatus('正在解析釋義與建立索引…');
+    const extraOpts = { inWorker: true, onDecodeStart: () => setStatus('正在解析釋義與注釋…') };
 
     try {
         if (extraStatusTimer) { clearTimeout(extraStatusTimer); extraStatusTimer = null; }
@@ -1723,43 +1554,39 @@ async function initDictionary() {
         setStatus(source.fromCache ? '讀取本地釋義與注釋…' : '下載釋義與注釋…');
         let extraResult;
         try {
-            extraResult = await fetchExtraDataAndIndex(onExtraProgress, source, onExtraDecode);
+            extraResult = await loadGzJson('extra.json.gz', source, onExtraProgress, extraOpts);
             validateDictionaryPair(dictData, extraResult.data);
         } catch (cacheErr) {
             if (!source.fromCache) throw cacheErr;
             console.warn('本地擴展字庫無效，重新下載:', cacheErr);
             source.responses.delete('extra.json.gz');
-            source.data.delete('extra.json.gz');
             source.fromCache = false;
             setStatus('重新下載釋義與注釋…');
-            extraResult = await fetchExtraDataAndIndex(onExtraProgress, source, onExtraDecode);
+            extraResult = await loadGzJson('extra.json.gz', source, onExtraProgress, extraOpts);
             validateDictionaryPair(dictData, extraResult.data);
         }
 
-        const { data: extraData, workerMeaningIndex, updatedAt: extraUpdatedAt } = extraResult;
+        const { data: extraData, updatedAt: extraUpdatedAt } = extraResult;
         updateDataUpdatedAt([baseUpdatedAt, extraUpdatedAt]);
 
         extraData.forEach((ext, i) => { Object.assign(dictData[i], ext); });
         exactIndexes.m.clear();
         dictData.forEach(item => addToIndex(exactIndexes.m, item.m, item));
-        meaningIndex.clear();
-        for (const [ch, arr] of (workerMeaningIndex || collectMeaningIndex(dictData))) meaningIndex.set(ch, arr);
         extraLoaded = true;
         extraLoadFailed = false;
 
-        setStatus('擴展數據與索引加載完成！');
+        setStatus('擴展數據加載完成！');
         if (activePageView === 'syllable') renderSyllableTable();
         else if (currentMode === 'batch' && _batchState) renderBatchResults(_batchState.text);
         else if ((currentQuery || hasActiveFilters()) &&
                  getSearchInputValue().trim() === currentQuery &&
                  getSelectedMode() === currentMode) {
-            pendingUrlPage = currentPage;
-            searchDict(false, { animate: false });
+            searchDict(false, { animate: false, keepPage: true });
         }
 
         if (source.fromCache) {
             scheduleDictionaryCacheRefresh(source);
-        } else if (!await saveDictionarySource(source)) {
+        } else if (!await saveDictionarySource(source, dictData, extraData)) {
             setStatus('字庫已載入，但無法保存至本地；下次開啟可能需要重新下載', true);
             scheduleHideExtraStatus(4500);
             dictionaryLoading = false;
@@ -1781,27 +1608,11 @@ async function initDictionary() {
 
 function loadFromUrl() {
     const params = new URLSearchParams(window.location.search);
-    const q = params.get('q');
-    const sort = params.get('sort');
+    const q = params.get('q') || '';
     const view = params.get('view');
     isSampleQuery = false;
-    pageSize = normalizePageSize(params.get('size') || pageSize);
-    pendingUrlPage = Math.max(1, parseInt(params.get('page'), 10) || 1);
-    currentSort = SORT_OPTIONS.some(o => o.value === sort) ? sort : 'default';
-
-    const sylV = params.get('syl_v');
-    const sylM = params.get('syl_m');
-    syllableTableState.vGroup = VALID_SYL_VGROUPS.has(sylV) ? sylV : 'all';
-    syllableTableState.medial = VALID_SYL_MEDS.has(sylM) ? sylM : 'all';
-    syllableTableState.displayMode = params.get('syl_mode') === 'ipa' ? 'ipa' : 'char';
-    syllableTableState.hideEmpty = params.get('syl_empty') !== '0';
-    syllableTableState.search = params.get('syl_q') || '';
-    syllableTableState.activeCellKey = params.get('syl_cell') || null;
-
-    restoreActiveFilters(Object.fromEntries(Object.keys(activeFilters).map(dim =>
-        [dim, (params.get(`f_${dim}`) || '').split(',').map(s => s.trim()).filter(Boolean)]
-    )));
-
+    currentSort = 'default';
+    clearAllFilters(false, true);
     setSearchMode(params.get('mode') || 'default');
 
     if (view === 'syllable') {
@@ -1811,8 +1622,8 @@ function loadFromUrl() {
     }
 
     activePageView = 'dict';
-    if (q || hasActiveFilters()) {
-        setSearchInputValue(q || '');
+    if (q) {
+        setSearchInputValue(q);
         searchDict(false);
     } else {
         setSearchInputValue('', { all: true });
@@ -1820,118 +1631,42 @@ function loadFromUrl() {
         currentResults = [];
         _batchState = null;
         syncNavButtons();
-        showWelcomeView();
+        renderWelcomePage(true);
     }
 }
 
-function safeRegex(str, flags = '', { checkRedos = false } = {}) {
+function safeRegex(str, flags = '') {
     if (str.length > REGEX_MAX_LEN) return { ok: false, msg: `正則表達式過長（${str.length}/${REGEX_MAX_LEN}）` };
-    if (checkRedos && REDOS_PATTERN.test(str)) return { ok: false, msg: '正則表達式含有可能造成卡頓的模式，已拒絕執行' };
+    if (REDOS_PATTERN.test(str)) return { ok: false, msg: '正則表達式含有可能造成卡頓的模式，已拒絕執行' };
     try {
         const safeFlags = Array.from(new Set(flags.replace(/g/g, ''))).join('');
-        return { ok: true, regex: new RegExp(str, safeFlags), pattern: str, flags: safeFlags };
+        return { ok: true, regex: new RegExp(str, safeFlags) };
     } catch (e) {
         return { ok: false, msg: `正則語法錯誤：${e.message}` };
     }
 }
 
-function disposeRegexWorker() {
-    if (regexWorkerTimer) { clearTimeout(regexWorkerTimer); regexWorkerTimer = null; }
-    if (regexWorker) { regexWorker.terminate(); regexWorker = null; }
-    if (regexWorkerUrl) { URL.revokeObjectURL(regexWorkerUrl); regexWorkerUrl = null; }
-    regexWorkerDictRef = null;
-    regexWorkerBusy = false;
-}
-
-function runRegexSearchInWorker(pattern, flags, seq) {
-    if (typeof Worker !== 'function' || typeof Blob !== 'function') {
-        return Promise.resolve(null);
+function replaceSegments(text, regex, onMatch, onPlain = escapeHtml) {
+    regex.lastIndex = 0;
+    const str = String(text);
+    let html = '';
+    let lastIndex = 0;
+    for (const match of str.matchAll(regex)) {
+        html += onPlain(str.slice(lastIndex, match.index));
+        html += onMatch(match);
+        lastIndex = match.index + match[0].length;
     }
-    if (regexWorkerBusy) disposeRegexWorker();
-    if (!regexWorker || regexWorkerDictRef !== dictData) {
-        disposeRegexWorker();
-        const workerSrc = `
-            let rows = [];
-            self.onmessage = ({ data }) => {
-                if (data.type === 'init') {
-                    rows = data.rows;
-                    return;
-                }
-                try {
-                    const re = new RegExp(data.pattern, data.flags);
-                    const testField = val => {
-                        if (!val) return false;
-                        re.lastIndex = 0;
-                        return re.test(val);
-                    };
-                    const indices = [];
-                    for (let i = 0; i < rows.length; i++) {
-                        const r = rows[i];
-                        if (testField(r[0]) || testField(r[1]) || testField(r[2]) || testField(r[3])) {
-                            indices.push(i);
-                        }
-                    }
-                    self.postMessage({ ok: true, seq: data.seq, indices });
-                } catch (err) {
-                    self.postMessage({ ok: false, seq: data.seq, message: err && err.message ? err.message : String(err) });
-                }
-            };
-        `;
-        try {
-            regexWorkerUrl = URL.createObjectURL(new Blob([workerSrc], { type: 'application/javascript' }));
-            regexWorker = new Worker(regexWorkerUrl);
-            regexWorker.postMessage({
-                type: 'init',
-                rows: dictData.map(it => [it.z || '', it.y || '', it.p || '', it.a || '']),
-            });
-            regexWorkerDictRef = dictData;
-        } catch (_err) {
-            disposeRegexWorker();
-            return Promise.resolve(null);
-        }
-    }
-
-    return new Promise((resolve, reject) => {
-        regexWorkerBusy = true;
-        regexWorkerTimer = setTimeout(() => {
-            disposeRegexWorker();
-            reject(new Error('正則表達式執行超時，已中止'));
-        }, REGEX_TIMEOUT_MS);
-
-        regexWorker.onmessage = ({ data }) => {
-            if (data?.seq !== seq) return;
-            if (regexWorkerTimer) { clearTimeout(regexWorkerTimer); regexWorkerTimer = null; }
-            regexWorkerBusy = false;
-            if (data.ok) resolve(data.indices);
-            else reject(new Error(data.message || '正則匹配失敗'));
-        };
-        regexWorker.onerror = () => {
-            disposeRegexWorker();
-            resolve(null);
-        };
-        regexWorker.postMessage({ type: 'search', seq, pattern, flags });
-    });
+    return html + onPlain(str.slice(lastIndex));
 }
 
 function parseLinks(text, formatText = escapeHtml) {
     if (!text) return text;
-    let html = '';
-    let lastIndex = 0;
-    for (const match of text.matchAll(URL_RE)) {
-        const url = match[0];
-        html += formatText(text.slice(lastIndex, match.index));
+    return replaceSegments(text, URL_RE, ([url]) => {
+        if (url.length < 7) return formatText(url);
         const cleanUrl = url.replace(/[.,?!)\]]+$/, '');
-        const trailingText = url.slice(cleanUrl.length);
-        if (url.length < 7) {
-            html += formatText(url);
-        } else {
-            const href = cleanUrl.startsWith('http') ? cleanUrl : `https://${cleanUrl}`;
-            html += `<a href="${escapeHtml(href)}" target="_blank" rel="noopener" class="annotation-link">${escapeHtml(cleanUrl)}</a>`;
-            html += formatText(trailingText);
-        }
-        lastIndex = match.index + url.length;
-    }
-    return html + formatText(text.slice(lastIndex));
+        const href = cleanUrl.startsWith('http') ? cleanUrl : `https://${cleanUrl}`;
+        return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener" class="annotation-link">${escapeHtml(cleanUrl)}</a>${formatText(url.slice(cleanUrl.length))}`;
+    }, formatText);
 }
 
 function renderAnnotation(text) {
@@ -1942,100 +1677,48 @@ function renderAnnotation(text) {
     ).join('')}</ul>`;
 }
 
-function escapeRegExp(str) {
-    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 function parseMeaningTerms(query) {
     if (!query) return [];
     return Array.from(new Set(String(query).trim().split(/\s+/).filter(Boolean)));
 }
 
-function hasIntSorted(arr, target) {
-    let lo = 0;
-    let hi = arr.length - 1;
-    while (lo <= hi) {
-        const mid = (lo + hi) >>> 1;
-        const v = arr[mid];
-        if (v === target) return true;
-        if (v < target) lo = mid + 1;
-        else hi = mid - 1;
-    }
-    return false;
-}
-
 function searchMeaningItems(terms) {
     if (!terms.length) return [];
-    const candidateLists = [];
-    for (const term of terms) {
-        let rarest = null;
-        for (const ch of term) {
-            const list = meaningIndex.get(ch);
-            if (!list || !list.length) return [];
-            if (!rarest || list.length < rarest.length) rarest = list;
-        }
-        if (rarest) candidateLists.push(rarest);
-    }
-    candidateLists.sort((a, b) => a.length - b.length);
-    const [smallest, ...rest] = candidateLists;
-    const matched = [];
-    for (let k = 0; k < smallest.length; k++) {
-        const idx = smallest[k];
-        if (rest.length && !rest.every(list => hasIntSorted(list, idx))) continue;
-        const item = dictData[idx];
+    return dictData.filter(item => {
         const senses = item.d?.[1] || [];
         const note = item.n || '';
-        if (terms.every(t => senses.some(m => m.includes(t)) || note.includes(t))) {
-            matched.push(item);
-        }
-    }
-    return matched;
+        return terms.every(t => senses.some(m => m.includes(t)) || note.includes(t));
+    });
 }
 
 function getHighlightMeaningRegex(query) {
     if (query === cachedHighlightQuery) return cachedHighlightRe;
     cachedHighlightQuery = query;
     const terms = parseMeaningTerms(query).sort((a, b) => b.length - a.length);
-    cachedHighlightRe = terms.length ? new RegExp(terms.map(escapeRegExp).join('|'), 'g') : null;
+    cachedHighlightRe = terms.length
+        ? new RegExp(terms.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g')
+        : null;
     return cachedHighlightRe;
 }
 
 function highlightMeaningSearchTerm(text) {
     if (currentMode !== 'meaning' || !currentQuery) return escapeHtml(text);
     const re = getHighlightMeaningRegex(currentQuery);
-    if (!re) return escapeHtml(text);
-    re.lastIndex = 0;
-    const str = String(text);
-    let html = '';
-    let lastIndex = 0;
-    for (const match of str.matchAll(re)) {
-        html += escapeHtml(str.slice(lastIndex, match.index));
-        html += `<mark class="meaning-search-hit">${escapeHtml(match[0])}</mark>`;
-        lastIndex = match.index + match[0].length;
-    }
-    return html + escapeHtml(str.slice(lastIndex));
+    return re ? replaceSegments(text, re, ([hit]) => `<mark class="meaning-search-hit">${escapeHtml(hit)}</mark>`) : escapeHtml(text);
 }
 
 function formatRichText(text, { highlight = true, linkBraces = true } = {}) {
     if (!text) return '';
     const renderSeg = highlight ? highlightMeaningSearchTerm : escapeHtml;
-    const str = String(text);
-    let html = '';
-    let lastIndex = 0;
-    for (const match of str.matchAll(RICH_TOKEN_RE)) {
-        const token = match[0];
-        html += renderSeg(str.slice(lastIndex, match.index));
-        if (token.startsWith('【')) {
-            html += `<span class="gloss-tag">${renderSeg(token)}</span>`;
-        } else if (linkBraces && exactIndexes.z.has(token.slice(1, -1).trim())) {
-            const safeInner = escapeHtml(token.slice(1, -1).trim());
-            html += `<button type="button" class="brace-link" data-char-search="${safeInner}" title="點擊查詢“${safeInner}”">${renderSeg(token)}</button>`;
-        } else {
-            html += `<span class="brace-ref">${renderSeg(token)}</span>`;
+    return replaceSegments(text, RICH_TOKEN_RE, ([token]) => {
+        if (token.startsWith('【')) return `<span class="gloss-tag">${renderSeg(token)}</span>`;
+        const inner = token.slice(1, -1).trim();
+        if (linkBraces && exactIndexes.z.has(inner)) {
+            const safeInner = escapeHtml(inner);
+            return `<button type="button" class="brace-link" data-char-search="${safeInner}" title="點擊查詢“${safeInner}”">${renderSeg(token)}</button>`;
         }
-        lastIndex = match.index + token.length;
-    }
-    return html + renderSeg(str.slice(lastIndex));
+        return `<span class="brace-ref">${renderSeg(token)}</span>`;
+    }, renderSeg);
 }
 
 function normalizePageSize(value) {
@@ -2052,10 +1735,6 @@ function updateSearchHistory(mutator, rerender = false) {
     if (rerender) renderSearchHistory();
 }
 
-function historyEntrySignature(h) {
-    return `${h.mode || 'default'}\0${h.query || ''}\0${filtersSignature(h.filters)}`;
-}
-
 function renderSearchHistory() {
     const container = $('searchHistory');
     if (!container) return;
@@ -2065,17 +1744,14 @@ function renderSearchHistory() {
     container.innerHTML = `
         <div class="search-history-header">
             <span class="search-history-title">最近查詢</span>
-            <button class="history-clear-btn" type="button">清空歷史</button>
+            <button class="btn-outline is-danger history-clear-btn" type="button">清空歷史</button>
         </div>
         <ul class="search-history-list">${history.map(h => {
             const safeQ = escapeHtml(h.query);
             const modeLabel = MODE_LABELS[h.mode] || h.mode;
-            const filterCount = h.filters ? Object.values(h.filters).reduce((n, arr) => n + (Array.isArray(arr) ? arr.length : 0), 0) : 0;
-            const safeSig = escapeHtml(historyEntrySignature(h));
-            return `<li class="history-item" tabindex="0" data-history-sig="${safeSig}" data-query="${safeQ}" data-mode="${escapeHtml(h.mode)}">
+            return `<li class="history-item" tabindex="0" data-query="${safeQ}" data-mode="${escapeHtml(h.mode)}">
                 <span class="history-item-query" title="${safeQ}">${safeQ}</span>
                 ${h.mode !== 'default' ? `<span class="history-item-mode">${escapeHtml(modeLabel)}</span>` : ''}
-                ${filterCount > 0 ? `<span class="history-item-mode" title="含 ${filterCount} 項音韻篩選">篩×${filterCount}</span>` : ''}
                 <button class="history-item-delete" type="button" title="刪除">&times;</button>
             </li>`;
         }).join('')}</ul>`;
@@ -2127,7 +1803,7 @@ function buildCompactSummary(item) {
         const terms = parseMeaningTerms(currentQuery);
         const bestSenseIdx = pickBestTermMatch(senses, terms);
         if (bestSenseIdx !== -1) {
-            const clean = String(senses[bestSenseIdx]).replace(/\s+/g, ' ').trim();
+            const clean = cleanSpaces(senses[bestSenseIdx]);
             const prefix = senses.length > 1 ? `<span class="compact-sense-tag">${bestSenseIdx + 1}.</span>` : '';
             return {
                 title: senses.length > 1 ? `(${bestSenseIdx + 1}) ${clean}` : clean,
@@ -2138,7 +1814,7 @@ function buildCompactSummary(item) {
             const lines = String(item.n).split(/\r?\n|\r/).map(l => l.trim()).filter(Boolean);
             const bestLineIdx = pickBestTermMatch(lines, terms);
             if (bestLineIdx !== -1) {
-                const clean = lines[bestLineIdx].replace(/\s+/g, ' ').trim();
+                const clean = cleanSpaces(lines[bestLineIdx]);
                 return {
                     title: `[注釋] ${clean}`,
                     html: `<span class="compact-note-tag">[注]</span>${formatRichText(sliceAroundHit(clean, terms), inlineOpts)}`,
@@ -2148,36 +1824,22 @@ function buildCompactSummary(item) {
     }
 
     const fallback = senses[0]
-        ? String(senses[0]).replace(/\s+/g, ' ').trim()
-        : (item.n ? String(item.n).replace(/\s+/g, ' ').trim() : '暫無釋義');
+        ? cleanSpaces(senses[0])
+        : (item.n ? cleanSpaces(item.n) : '暫無釋義');
     return { title: fallback, html: formatRichText(fallback, inlineOpts) };
 }
 
 function updateSearchUrl({ replace = false } = {}) {
     const url = new URL(window.location);
-    const hasFilter = hasActiveFilters();
     const isSyllable = activePageView === 'syllable';
-    const safeQuery = (currentMode === 'batch' && currentQuery.length > 300) ? null : (currentQuery || null);
-    const activeSearch = Boolean(currentQuery || hasFilter);
-
+    const q = (!isSyllable && currentQuery && !(currentMode === 'batch' && currentQuery.length > 300))
+        ? currentQuery
+        : null;
     const params = {
         view: isSyllable ? 'syllable' : null,
-        syl_v: (isSyllable && syllableTableState.vGroup !== 'all') ? syllableTableState.vGroup : null,
-        syl_m: (isSyllable && syllableTableState.medial !== 'all') ? syllableTableState.medial : null,
-        syl_mode: (isSyllable && syllableTableState.displayMode === 'ipa') ? 'ipa' : null,
-        syl_empty: (isSyllable && !syllableTableState.hideEmpty) ? '0' : null,
-        syl_q: (isSyllable && syllableTableState.search.trim()) ? syllableTableState.search.trim() : null,
-        syl_cell: (isSyllable && syllableTableState.activeCellKey) ? syllableTableState.activeCellKey : null,
-        q: !isSyllable ? safeQuery : null,
-        mode: (!isSyllable && currentQuery) ? currentMode : null,
-        page: (!isSyllable && activeSearch && currentPage > 1) ? String(currentPage) : null,
-        size: (!isSyllable && activeSearch && pageSize !== DEFAULT_PAGE_SIZE) ? String(pageSize) : null,
-        sort: (!isSyllable && activeSearch && currentSort !== 'default') ? currentSort : null,
+        q,
+        mode: (q && currentMode !== 'default') ? currentMode : null,
     };
-
-    for (const [dim, set] of Object.entries(activeFilters)) {
-        params[`f_${dim}`] = (!isSyllable && set.size) ? Array.from(set).join(',') : null;
-    }
 
     for (const [k, v] of Object.entries(params)) {
         if (v == null) url.searchParams.delete(k);
@@ -2201,7 +1863,7 @@ function createPageButton(label, page, disabled = false, current = false) {
     btn.type = 'button';
     btn.textContent = label;
     btn.disabled = disabled;
-    if (current) btn.classList.add('is-current');
+    if (current) btn.classList.add('is-active');
     btn.addEventListener('click', () => {
         if (!disabled && !current) goToPage(page);
     });
@@ -2244,9 +1906,10 @@ function createPaginationBar(total, position = 'top', includeOptions = position 
         if (total > 1) {
             const viewSwitch = document.createElement('div');
             viewSwitch.className = 'view-switch';
-            viewSwitch.innerHTML = `
-                <button type="button" class="${resultView === 'card' ? 'active' : ''}" data-result-view="card">卡片</button>
-                <button type="button" class="${resultView === 'table' ? 'active' : ''}" data-result-view="table">列表</button>`;
+            viewSwitch.innerHTML = renderOptionButtons([
+                { val: 'card', label: '卡片' },
+                { val: 'table', label: '列表' },
+            ], resultView, 'result-view');
             controls.appendChild(viewSwitch);
         }
         controls.appendChild(createSelectControl(
@@ -2423,7 +2086,7 @@ function renderPaginatedResults(updateUrl = true, shouldScroll = false, { replac
     if (!currentResults.length) {
         syncLayoutWidth(false);
         const filterHint = hasActiveFilters()
-            ? `<br><button type="button" class="no-result-reset-btn" data-clear-all-filters="true">清除音韻篩選條件 (${getActiveFilterCount()})</button>`
+            ? `<br><button type="button" class="btn-outline is-danger no-result-reset-btn" data-clear-all-filters="true">清除音韻篩選條件 (${getActiveFilterCount()})</button>`
             : '';
         const queryTitle = currentQuery ? `未找到“${escapeHtml(currentQuery)}”的相關條目` : '未找到符合當前音韻篩選條件的條目';
         resultsDiv.innerHTML = `<div class="no-result">${queryTitle}<br><span>可嘗試調整關鍵字、切換搜索模式或放寬音韻篩選條件</span>${filterHint}</div>`;
@@ -2464,40 +2127,36 @@ function goToPage(page) {
     const nextPage = Math.min(Math.max(1, parseInt(page, 10) || 1), totalPages);
     if (nextPage === currentPage) return;
     currentPage = nextPage;
-    renderPaginatedResults(true, true, { animate: false });
-    document.querySelector('.pagination-bar.top button.is-current')?.focus({ preventScroll: true });
+    renderPaginatedResults(false, true, { animate: false });
+    document.querySelector('.pagination-bar.top button.is-active')?.focus({ preventScroll: true });
 }
 
 function changePageSize(value) {
     pageSize = normalizePageSize(value);
     writeStorage(PAGE_SIZE_STORAGE_KEY, String(pageSize));
     currentPage = 1;
-    renderPaginatedResults(true, true, { replaceUrl: true, animate: false });
+    renderPaginatedResults(false, true, { animate: false });
 }
 
 function changeSort(value) {
     if (currentSort === value) return;
     currentSort = value;
     currentPage = 1;
-    renderPaginatedResults(true, false, { replaceUrl: true, animate: false });
+    renderPaginatedResults(false, false, { animate: false });
 }
 
 function finishSearchResults(results, { query, mode, updateUrl, replaceUrl, recordHistory, animate }) {
     currentResults = results;
     if (recordHistory && query && results.length && !isSampleQuery) {
-        const filters = serializeActiveFilters();
-        const sig = filtersSignature(filters);
-        const entry = filters ? { query, mode, filters } : { query, mode };
         updateSearchHistory(history => [
-            entry,
-            ...history.filter(h => !(h.query === query && h.mode === mode && filtersSignature(h.filters) === sig)),
+            { query, mode },
+            ...history.filter(h => !(h.query === query && h.mode === mode)),
         ].slice(0, HISTORY_MAX));
     }
     renderPaginatedResults(updateUrl, false, { replaceUrl, animate });
 }
 
-function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = false, animate = true } = {}) {
-    const reqSeq = ++searchRequestSeq;
+function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = false, animate = true, keepPage = false } = {}) {
     activePageView = 'dict';
     const mode = getSelectedMode();
     const query = getSearchInputValue().trim();
@@ -2508,7 +2167,7 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
     currentQuery = query;
     currentMode = mode;
     currentResults = [];
-    currentPage = updateUrl ? 1 : pendingUrlPage;
+    if (!keepPage) currentPage = 1;
     syncNavButtons();
 
     resultsDiv.replaceChildren();
@@ -2517,7 +2176,7 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
     const hasFilter = hasActiveFilters();
     if (!query && (!hasFilter || mode === 'batch')) {
         if (updateUrl) updateSearchUrl({ replace: replaceUrl });
-        showWelcomeView();
+        renderWelcomePage(true);
         return;
     }
 
@@ -2529,6 +2188,7 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
         return;
     }
 
+    _batchState = null;
     const finishOpts = { query, mode, updateUrl, replaceUrl, recordHistory, animate };
     let results = [];
     if (!query && hasFilter) {
@@ -2537,7 +2197,7 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
         if (!extraLoaded) {
             syncLayoutWidth(false);
             resultsDiv.innerHTML = extraLoadFailed
-                ? `<div class="no-result">釋義數據加載失敗，暫無法使用釋義反查<br><span>請檢查網絡連線後重試</span><br><button type="button" class="no-result-reset-btn" data-retry-extra="true">重新加載釋義數據</button></div>`
+                ? `<div class="no-result">釋義數據加載失敗，暫無法使用釋義反查<br><span>請檢查網絡連線後重試</span><br><button type="button" class="btn-outline is-danger no-result-reset-btn" data-retry-extra="true">重新加載釋義數據</button></div>`
                 : `<div class="no-result">正在加載釋義與注釋索引，請稍候…<br><span>加載完成後將自動顯示“${escapeHtml(query)}”的反查結果</span></div>`;
             if (updateUrl) updateSearchUrl({ replace: replaceUrl });
             return;
@@ -2558,31 +2218,8 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
                 if (updateUrl) updateSearchUrl({ replace: true });
                 return;
             }
-            runRegexSearchInWorker(result.pattern, result.flags, reqSeq).then(indices => {
-                if (reqSeq !== searchRequestSeq) return;
-                let matched;
-                if (indices === null) {
-                    if (REDOS_PATTERN.test(result.pattern)) {
-                        regexErrorDiv.textContent = '正則表達式含有可能造成卡頓的模式，已拒絕執行';
-                        regexErrorDiv.hidden = false;
-                        syncLayoutWidth(false);
-                        if (updateUrl) updateSearchUrl({ replace: true });
-                        return;
-                    }
-                    matched = dictData.filter(item => regexMatches(result.regex, item.z, item.y, item.p, item.a));
-                } else {
-                    matched = indices.map(i => dictData[i]).filter(Boolean);
-                }
-                if (hasFilter) matched = matched.filter(itemMatchesPhonologyFilters);
-                finishSearchResults(matched, finishOpts);
-            }).catch(err => {
-                if (reqSeq !== searchRequestSeq) return;
-                regexErrorDiv.textContent = err?.message || '正則匹配失敗';
-                regexErrorDiv.hidden = false;
-                syncLayoutWidth(false);
-                if (updateUrl) updateSearchUrl({ replace: true });
-            });
-            return;
+            const testVal = v => { if (!v) return false; result.regex.lastIndex = 0; return result.regex.test(v); };
+            results = dictData.filter(item => testVal(item.z) || testVal(item.y) || testVal(item.p) || testVal(item.a));
         } else if (isExactMode) {
             const exactStr = (query.startsWith('"') && query.endsWith('"')) ? query.slice(1, -1) : query;
             const seen = new Set();
@@ -2636,6 +2273,7 @@ function buildSyllableGrid() {
             cell = {
                 key, tableRow: ph.tableRow, medKey: ph.medKey, initial: ph.initial,
                 items: [], byTone: { 平: [], 上: [], 去: [], 入: [] }, syllables: new Map(),
+                sylByTone: { 平: [], 上: [], 去: [], 入: [] },
             };
             cells.set(key, cell);
         }
@@ -2645,12 +2283,14 @@ function buildSyllableGrid() {
         if (!sylGroup) {
             sylGroup = { y: item.y, p: item.p || '', tone: ph.tone, items: [] };
             cell.syllables.set(item.y, sylGroup);
+            cell.sylByTone[ph.tone]?.push(sylGroup);
         }
         sylGroup.items.push(item);
         seenSyl.add(item.y);
     });
 
-    return (syllableGridCache = { cells, totalSyllables: seenSyl.size });
+    // htmlCache：按篩選狀態緩存整表 HTML，來回切換時免去重新拼接。
+    return (syllableGridCache = { cells, totalSyllables: seenSyl.size, htmlCache: new Map(), gen: String(++syllableGridGen) });
 }
 
 function renderSyllableInspector(cell) {
@@ -2663,8 +2303,7 @@ function renderSyllableInspector(cell) {
         const toneCls = TONE_CLASSES[sg.tone] || 'tone-ping';
         const charsHtml = sg.items.map(it => {
             const safeZ = escapeHtml(it.z);
-            const rawMeaning = it.d?.[1]?.[0] || it.n || '';
-            const firstMeaning = rawMeaning ? String(rawMeaning).replace(/\s+/g, ' ').trim().slice(0, 56) : '';
+            const firstMeaning = clipText(cleanSpaces(it.d?.[1]?.[0] || it.n), 58);
             return `<button type="button" class="syl-insp-char-card" data-char-search="${safeZ}" title="查閱“${safeZ}”完整條目">
                 <span class="syl-insp-char ${toneCls}">${safeZ}</span>
                 <span class="syl-insp-meta">
@@ -2677,47 +2316,51 @@ function renderSyllableInspector(cell) {
             <div class="syl-insp-group">
                 <div class="syl-insp-group-header">
                     <span class="syl-insp-tone-badge ${toneCls}">${escapeHtml(sg.tone)}聲</span>
-                    <span class="syl-insp-ipa">${escapeHtml(sg.y)}</span>
-                    <span class="syl-insp-pinyin">${escapeHtml(sg.p)}</span>
+                    <span class="insp-phonetic">${escapeHtml(sg.y)}</span>
+                    <span class="insp-pinyin">${escapeHtml(sg.p)}</span>
                     <span class="syl-insp-count">共${sg.items.length}字</span>
-                    <button type="button" class="syl-insp-lookup-btn" data-exact-search="${escapeHtml(sg.y)}">在字典查看此小韻↗</button>
+                    <button type="button" class="btn-outline syl-insp-lookup-btn" data-exact-search="${escapeHtml(sg.y)}">在字典查看此小韻↗</button>
                 </div>
                 <div class="syl-insp-chars">${charsHtml}</div>
             </div>`;
     }).join('');
 
     return `
-        <div class="syllable-inspector">
-            <div class="syllable-inspector-header">
-                <div class="syllable-inspector-title">
+        <div class="inspector-panel">
+            <div class="panel-header">
+                <div class="inspector-title">
                     <span class="panel-badge">音節格詳情</span>
                     <strong>聲母${escapeHtml(cell.initial)} - 介音${escapeHtml(medDef?.short || '∅')} - 韻基 ${escapeHtml(rowDef?.label || cell.tableRow)}</strong>
-                    <span class="batch-inspector-sub">（共${sylGroups.length}小韻，${cell.items.length}條字音）</span>
+                    <span class="inspector-sub">（共${sylGroups.length}小韻，${cell.items.length}條字音）</span>
                 </div>
-                <button type="button" class="batch-inspector-close" data-close-syl-inspector="true">關閉</button>
+                <button type="button" class="btn-outline" data-close-syl-inspector="true">關閉</button>
             </div>
             <div class="syllable-inspector-body">${groupsHtml}</div>
         </div>`;
 }
 
-function renderSyllableTable() {
-    const resultsDiv = $('results');
-    if (!resultsDiv) return;
-    syncLayoutWidth(true);
+function syllableGridStateKey() {
+    const { vGroup, medial, displayMode, hideEmpty } = syllableTableState;
+    return `${vGroup}|${medial}|${displayMode}|${hideEmpty ? 1 : 0}`;
+}
 
-    if (!dictData.length) {
-        resultsDiv.innerHTML = '<div class="no-result">正在加載音節表數據…</div>';
-        return;
-    }
-
-    const { cells, totalSyllables } = buildSyllableGrid();
-    const { vGroup, medial, displayMode, search, hideEmpty, activeCellKey } = syllableTableState;
+function buildSyllableGridHtml(cells) {
+    const { vGroup, medial, displayMode, search, hideEmpty } = syllableTableState;
     const q = search.trim().toLowerCase();
 
     const filteredRows = SYLLABLE_RHYME_ROWS.filter(r => vGroup === 'all' || r.vGroup === vGroup);
     const filteredMeds = MEDIAL_DEFS.filter(m => medial === 'all' || m.key === medial);
     const itemMatchesQ = it => it.z?.toLowerCase().includes(q) || it.y?.toLowerCase().includes(q) || it.p?.toLowerCase().includes(q);
-    const cellMatchesSearch = cell => !q || cell.items.some(it => itemMatchesQ(it) || it.a?.toLowerCase().includes(q));
+    const matchCache = new Map();
+    const cellMatchesSearch = cell => {
+        if (!q) return true;
+        let hit = matchCache.get(cell);
+        if (hit === undefined) {
+            hit = cell.items.some(it => itemMatchesQ(it) || it.a?.toLowerCase().includes(q));
+            matchCache.set(cell, hit);
+        }
+        return hit;
+    };
 
     const activeSubRows = [];
     const activeInitialSet = new Set();
@@ -2742,9 +2385,22 @@ function renderSyllableTable() {
     })).filter(g => g.visibleInitials.length > 0);
     const visibleInitials = visibleGroups.flatMap(g => g.visibleInitials);
 
-    const renderOptBtns = (opts, cur, attr) => opts.map(b =>
-        `<button type="button" class="${cur === b.val ? 'active' : ''}" data-${attr}="${b.val}">${b.label}</button>`
-    ).join('');
+    const renderCellInner = cell => TONE_LIST.map(([tone, cls]) => {
+        if (displayMode === 'ipa') {
+            const groups = cell.sylByTone[tone];
+            if (!groups.length) return '';
+            return `<div class="syl-tone-line">${groups.map(sg =>
+                `<span class="syl-ipa-pill ${cls}">${escapeHtml(sg.y)}<small>(${sg.items.length})</small></span>`
+            ).join('')}</div>`;
+        }
+        const list = cell.byTone[tone];
+        if (!list.length) return '';
+        const chars = list.map(it => {
+            const ch = escapeHtml(it.z);
+            return (q && itemMatchesQ(it)) ? `<mark class="syl-hit">${ch}</mark>` : ch;
+        }).join('');
+        return `<div class="syl-tone-span ${cls}" title="${tone}聲（${escapeHtml(list[0]?.y || '')}）">${chars}</div>`;
+    }).join('');
 
     let tbodyHtml = '';
     activeSubRows.forEach(({ rowDef, medRows }) => {
@@ -2757,38 +2413,23 @@ function renderSyllableTable() {
                 : '';
             const medCell = `<th scope="row" class="syl-row-med">${escapeHtml(medDef.short)}</th>`;
 
+            // 單元格本身即可點擊（不再內嵌 button），可減少約兩千個節點，加快解析與排版。
             const dataCells = visibleInitials.map(init => {
                 const cellKey = `${rowDef.key}|${medDef.key}|${init}`;
                 const cell = cells.get(cellKey);
                 if (!cell || !cellMatchesSearch(cell)) return '<td class="syl-cell is-empty"></td>';
-                const innerHtml = displayMode === 'ipa'
-                    ? TONE_LIST.map(([tone, cls]) => {
-                        const pills = Array.from(cell.syllables.values())
-                            .filter(sg => sg.tone === tone)
-                            .map(sg => `<span class="syl-ipa-pill ${cls}">${escapeHtml(sg.y)}<small>(${sg.items.length})</small></span>`)
-                            .join('');
-                        return pills ? `<div class="syl-tone-line">${pills}</div>` : '';
-                    }).filter(Boolean).join('')
-                    : TONE_LIST.map(([tone, cls]) => {
-                        const list = cell.byTone[tone];
-                        if (!list.length) return '';
-                        const chars = list.map(it => {
-                            const ch = escapeHtml(it.z);
-                            return (q && itemMatchesQ(it)) ? `<mark class="syl-hit">${ch}</mark>` : ch;
-                        }).join('');
-                        return `<div class="syl-tone-span ${cls}" title="${tone}聲（${escapeHtml(list[0]?.y || '')}）">${chars}</div>`;
-                    }).filter(Boolean).join('');
-                return `<td class="syl-cell${activeCellKey === cellKey ? ' is-selected' : ''}"><button type="button" class="syl-cell-btn" data-syl-cell="${escapeHtml(cellKey)}" title="點擊查看${escapeHtml(init)}-${escapeHtml(medDef.code)}${escapeHtml(rowDef.label)}的小韻與釋義">${innerHtml}</button></td>`;
+                return `<td class="syl-cell" data-syl-cell="${escapeHtml(cellKey)}" tabindex="0" role="button" title="點擊查看${escapeHtml(init)}-${escapeHtml(medDef.code)}${escapeHtml(rowDef.label)}的小韻與釋義">${renderCellInner(cell)}</td>`;
             }).join('');
 
             tbodyHtml += `<tr class="syl-tr${mIdx === 0 ? ' is-group-start' : ''}">${leadCell}${medCell}${dataCells}</tr>`;
         });
     });
 
+    if (!visibleInitials.length || !tbodyHtml) return '<div class="no-result">當前篩選條件下無匹配音節</div>';
+
     const groupHeadersHtml = visibleGroups.map(g => `<th colspan="${g.visibleInitials.length}">${escapeHtml(g.label)}</th>`).join('');
     const initHeadersHtml = visibleInitials.map(init => `<th scope="col">${escapeHtml(init)}-</th>`).join('');
-    const inspectorHtml = renderSyllableInspector(activeCellKey ? cells.get(activeCellKey) : null);
-    const gridHtml = visibleInitials.length && tbodyHtml ? `
+    return `
         <div class="syllable-grid-wrap">
             <table class="syllable-grid-table">
                 <thead>
@@ -2801,17 +2442,97 @@ function renderSyllableTable() {
                 </thead>
                 <tbody>${tbodyHtml}</tbody>
             </table>
-        </div>` : '<div class="no-result">當前篩選條件下無匹配音節</div>';
+        </div>`;
+}
 
-    const existing = resultsDiv.querySelector('.syllable-table-container');
-    if (!existing) {
+function markActiveSyllableCell(root) {
+    const view = root?.classList.contains('syl-grid-view') ? root : root?.querySelector('.syl-grid-view:not(.is-cached)');
+    if (!view) return;
+    view.querySelectorAll('.syl-cell.is-active').forEach(el => el.classList.remove('is-active'));
+    const key = syllableTableState.activeCellKey;
+    if (key) view.querySelector(`.syl-cell[data-syl-cell="${CSS.escape(key)}"]`)?.classList.add('is-active');
+}
+
+function paintSyllableGrid() {
+    syllableGridPaintPending = false;
+    const gridSlot = $('syllableGridSlot');
+    if (activePageView !== 'syllable' || !gridSlot || !dictData.length) return;
+
+    const grid = buildSyllableGrid();
+    const key = syllableTableState.search.trim() ? '' : syllableGridStateKey();
+    const views = Array.from(gridSlot.children);
+    const prevWrap = views.find(v => !v.classList.contains('is-cached'))?.querySelector('.syllable-grid-wrap');
+    const prevScrollLeft = prevWrap ? prevWrap.scrollLeft : 0;
+    const prevScrollTop = prevWrap ? prevWrap.scrollTop : 0;
+
+    // 已排版過的視圖直接切回（保留排版結果），不再重新解析與排版。
+    let next = key ? views.find(v => v.dataset.sylView === key && v.dataset.gen === grid.gen) : null;
+    if (!next) {
+        let html = key ? grid.htmlCache.get(key) : null;
+        if (html == null) {
+            html = buildSyllableGridHtml(grid.cells);
+            if (key) {
+                if (grid.htmlCache.size >= SYLLABLE_HTML_CACHE_MAX) grid.htmlCache.delete(grid.htmlCache.keys().next().value);
+                grid.htmlCache.set(key, html);
+            }
+        }
+        next = document.createElement('div');
+        next.className = 'syl-grid-view';
+        next.dataset.sylView = key;
+        next.dataset.gen = grid.gen;
+        next.innerHTML = html;
+        gridSlot.appendChild(next);
+    }
+    next.classList.remove('is-cached');
+    next.dataset.used = String(++syllableViewClock);
+
+    // 其餘視圖：可緩存的保留最近用過的幾個，其餘（佔位、搜索結果、舊數據）移除。
+    Array.from(gridSlot.children)
+        .filter(v => v !== next)
+        .sort((a, b) => (Number(b.dataset.used) || 0) - (Number(a.dataset.used) || 0))
+        .forEach((v, idx) => {
+            const keep = SYLLABLE_VIEW_CACHEABLE && v.dataset.sylView && v.dataset.gen === grid.gen &&
+                idx < SYLLABLE_VIEW_CACHE_MAX - 1;
+            if (keep) v.classList.add('is-cached');
+            else v.remove();
+        });
+
+    markActiveSyllableCell(next);
+    const nextWrap = next.querySelector('.syllable-grid-wrap');
+    if (nextWrap) {
+        nextWrap.scrollLeft = prevScrollLeft;
+        nextWrap.scrollTop = prevScrollTop;
+    }
+}
+
+// 整表重繪較重（數千單元格），延後到下一幀之後執行：按鈕狀態先即時更新，連續點擊只重繪一次。
+function scheduleSyllableGridPaint() {
+    if (syllableGridPaintPending) return;
+    syllableGridPaintPending = true;
+    requestAnimationFrame(() => setTimeout(paintSyllableGrid, 0));
+}
+
+function renderSyllableTable() {
+    const resultsDiv = $('results');
+    if (!resultsDiv) return;
+    syncLayoutWidth(true);
+
+    if (!dictData.length) {
+        resultsDiv.innerHTML = '<div class="no-result">正在加載音節表數據…</div>';
+        return;
+    }
+
+    const { cells, totalSyllables } = buildSyllableGrid();
+    const { vGroup, medial, displayMode, search, hideEmpty, activeCellKey } = syllableTableState;
+
+    if (!resultsDiv.querySelector('.syllable-table-container')) {
         resultsDiv.innerHTML = `
             <div class="syllable-table-container">
                 <div class="syllable-header-card">
-                    <div class="syllable-header-top">
+                    <div class="panel-header syllable-header-top">
                         <div>
                             <h2 class="syllable-title">上古漢語音節表</h2>
-                            <p class="syllable-subtitle">共<b>${totalSyllables}</b>個音節、<b>${dictData.length}</b>條字音</p>
+                            <p class="syllable-subtitle"></p>
                         </div>
                         <div class="syllable-legend">
                             <span class="legend-item"><i class="legend-dot tone-ping"></i>平聲</span>
@@ -2821,60 +2542,41 @@ function renderSyllableTable() {
                         </div>
                     </div>
                     <div class="syllable-controls">
-                        <div class="view-switch">${renderOptBtns(SYL_VGROUP_OPTIONS, vGroup, 'syl-vgroup')}</div>
-                        <div class="view-switch">${renderOptBtns(SYL_MED_OPTIONS, medial, 'syl-med')}</div>
+                        <div class="view-switch">${renderOptionButtons(SYL_VGROUP_OPTIONS, vGroup, 'syl-vgroup')}</div>
+                        <div class="view-switch">${renderOptionButtons(SYL_MED_OPTIONS, medial, 'syl-med')}</div>
                         <div class="syllable-controls-right">
-                            <div class="view-switch">
-                                <button type="button" class="${displayMode === 'char' ? 'active' : ''}" data-syl-mode="char">漢字視圖</button>
-                                <button type="button" class="${displayMode === 'ipa' ? 'active' : ''}" data-syl-mode="ipa">擬音+字數</button>
-                            </div>
-                            <button type="button" class="syl-toggle-empty-btn${hideEmpty ? ' is-active' : ''}" data-syl-empty="true">僅顯示有字行列</button>
+                            <div class="view-switch">${renderOptionButtons([
+                                { val: 'char', label: '漢字視圖' },
+                                { val: 'ipa',  label: '擬音+字數' },
+                            ], displayMode, 'syl-mode')}</div>
+                            <button type="button" class="btn-outline syl-toggle-empty-btn" data-syl-empty="true">僅顯示有字行列</button>
                             <input type="search" id="syllableSearchInput" class="syl-search-input"
                                    placeholder="表內定位漢字/擬音/拼音…" value="${escapeHtml(search)}">
                         </div>
                     </div>
                 </div>
-                <div id="syllableInspectorSlot">${inspectorHtml}</div>
-                <div id="syllableGridSlot">${gridHtml}</div>
+                <div id="syllableInspectorSlot"></div>
+                <div id="syllableGridSlot"><div class="no-result">正在排版音節表…</div></div>
             </div>`;
-        return;
     }
 
-    const subtitle = existing.querySelector('.syllable-subtitle');
+    const container = resultsDiv.querySelector('.syllable-table-container');
+    const subtitle = container.querySelector('.syllable-subtitle');
     if (subtitle) subtitle.innerHTML = `共<b>${totalSyllables}</b>個音節、<b>${dictData.length}</b>條字音`;
-    existing.querySelectorAll('[data-syl-vgroup]').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.sylVgroup === vGroup);
-    });
-    existing.querySelectorAll('[data-syl-med]').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.sylMed === medial);
-    });
-    existing.querySelectorAll('[data-syl-mode]').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.sylMode === displayMode);
-    });
-    const emptyBtn = existing.querySelector('[data-syl-empty]');
-    if (emptyBtn) {
-        emptyBtn.classList.toggle('is-active', hideEmpty);
+    for (const [attr, key, activeVal] of [['syl-vgroup', 'sylVgroup', vGroup], ['syl-med', 'sylMed', medial], ['syl-mode', 'sylMode', displayMode]]) {
+        container.querySelectorAll(`[data-${attr}]`).forEach(btn => {
+            btn.classList.toggle('is-active', btn.dataset[key] === activeVal);
+        });
     }
+    container.querySelector('[data-syl-empty]')?.classList.toggle('is-active', hideEmpty);
     const searchEl = $('syllableSearchInput');
     if (searchEl && document.activeElement !== searchEl && searchEl.value !== search) {
         searchEl.value = search;
     }
 
-    const prevWrap = existing.querySelector('.syllable-grid-wrap');
-    const prevScrollLeft = prevWrap ? prevWrap.scrollLeft : 0;
-    const prevScrollTop = prevWrap ? prevWrap.scrollTop : 0;
-
     const inspSlot = $('syllableInspectorSlot');
-    if (inspSlot) inspSlot.innerHTML = inspectorHtml;
-    const gridSlot = $('syllableGridSlot');
-    if (gridSlot) {
-        gridSlot.innerHTML = gridHtml;
-        const nextWrap = gridSlot.querySelector('.syllable-grid-wrap');
-        if (nextWrap) {
-            nextWrap.scrollLeft = prevScrollLeft;
-            nextWrap.scrollTop = prevScrollTop;
-        }
-    }
+    if (inspSlot) inspSlot.innerHTML = renderSyllableInspector(activeCellKey ? cells.get(activeCellKey) : null);
+    scheduleSyllableGridPaint();
 }
 
 function buildBatchState(text) {
@@ -2890,7 +2592,7 @@ function buildBatchState(text) {
             tokens.push({ type: 'punct', raw: ch });
         }
     });
-    return { text, totalInputLen: allChars.length, tokens, rows, selections: new Map(), activeOcc: null };
+    return { text, totalInputLen: allChars.length, tokens, rows, selections: new Map(), activeOcc: null, rhymeAnalysis: null };
 }
 
 function findTopLevelPeriods(text) {
@@ -2912,11 +2614,6 @@ function findTopLevelPeriods(text) {
     return dots;
 }
 
-function firstTopLevelSentence(text) {
-    const dots = findTopLevelPeriods(text);
-    return dots.length ? text.slice(0, dots[0] + 1).trim() : text.trim();
-}
-
 function extractSingleSenseGloss(raw) {
     const s = raw.replace(/[（(][^（）()]*《[^（）()]*》[^（）()]*[）)]/g, '').trim();
     if (!s) return '';
@@ -2924,28 +2621,19 @@ function extractSingleSenseGloss(raw) {
     const dots = findTopLevelPeriods(s);
     const quoteMatch = s.match(/：[“「]/);
     const quotePos = quoteMatch ? quoteMatch.index : s.length;
-
-    let bookPos = s.length;
-    if (dots.length) {
-        const b = s.indexOf('《', dots[0] + 1);
-        if (b !== -1) bookPos = b;
-    } else {
-        const b0 = s.indexOf('《');
-        if (b0 > 0) bookPos = b0;
-    }
+    const bookIdx = dots.length ? s.indexOf('《', dots[0] + 1) : s.indexOf('《');
+    const bookPos = bookIdx > 0 ? bookIdx : s.length;
 
     const cutBoundary = Math.min(quotePos, bookPos);
-    let core;
+    let core = s;
     if (cutBoundary < s.length) {
         const validDots = dots.filter(d => d < cutBoundary);
         core = validDots.length
             ? s.slice(0, validDots[validDots.length - 1] + 1).trim()
-            : (s.length <= 45 ? s : firstTopLevelSentence(s));
-    } else {
-        core = s;
+            : (s.length <= 45 ? s : (dots.length ? s.slice(0, dots[0] + 1).trim() : s));
     }
 
-    const coreDots = findTopLevelPeriods(core);
+    const coreDots = dots.filter(d => d < core.length);
     if (core.length > 42 && coreDots.length) {
         const sents = [];
         let prev = 0;
@@ -2974,11 +2662,11 @@ function extractSingleSenseGloss(raw) {
         }
     }
 
-    return core.length > 58 ? `${core.slice(0, 56).replace(/[，、；：\s]+$/, '')}…` : core;
+    return clipText(core, 58);
 }
 
 function extractSenseGloss(rawSense) {
-    const s = String(rawSense || '').replace(/\s+/g, ' ').trim();
+    const s = cleanSpaces(rawSense);
     if (!s) return '';
 
     const firstCircled = s.indexOf('①');
@@ -2994,8 +2682,7 @@ function extractSenseGloss(rawSense) {
         if (head && /^(?:地名|水名|山名|國名|邑名|縣名|鄉名|亭名|人名|氏族名)/.test(head) && joined.length > 45) {
             return `${head}（共${subItems.length}處）`;
         }
-        const combined = head ? `${head}${joined}` : joined;
-        return combined.length > 66 ? `${combined.slice(0, 66).replace(/[，、；：\s]+$/, '')}…` : combined;
+        return clipText(head ? `${head}${joined}` : joined, 68);
     }
 
     return extractSingleSenseGloss(s);
@@ -3008,20 +2695,20 @@ function renderBatchReadingMeanings(it) {
     if (senses.length) {
         const glosses = senses.map(extractSenseGloss).filter(Boolean);
         if (glosses.length === 1) {
-            return `${meta}<span class="batch-sense-single">${formatRichText(glosses[0], plainOpts)}</span>`;
+            return `${meta}<span>${formatRichText(glosses[0], plainOpts)}</span>`;
         }
         if (glosses.length > 1) {
             return `${meta}${glosses.map((g, i) =>
-                `<span class="batch-sense-item"><span class="batch-sense-num">${i + 1}</span><span class="batch-sense-text">${formatRichText(g, plainOpts)}</span></span>`
+                `<span class="batch-sense-item"><span class="batch-sense-num">${i + 1}</span><span>${formatRichText(g, plainOpts)}</span></span>`
             ).join('')}`;
         }
     }
     if (it.n) {
         const firstLine = String(it.n).split(/\r?\n|\r/).map(l => l.trim()).find(Boolean) || '';
-        const noteCore = firstTopLevelSentence(firstLine);
-        const clipped = noteCore.length > 64 ? `${noteCore.slice(0, 62)}…` : noteCore;
+        const dots = findTopLevelPeriods(firstLine);
+        const clipped = clipText(dots.length ? firstLine.slice(0, dots[0] + 1).trim() : firstLine, 64);
         if (clipped) {
-            return `<span class="compact-note-tag">[注]</span><span class="batch-sense-single">${formatRichText(clipped, plainOpts)}</span>`;
+            return `<span class="compact-note-tag">[注]</span><span>${formatRichText(clipped, plainOpts)}</span>`;
         }
     }
     return `<span class="batch-sense-empty">${(!extraLoaded && !extraLoadFailed) ? '正在加載釋義…' : '暫無釋義'}</span>`;
@@ -3037,28 +2724,28 @@ function renderBatchInspector(state) {
     const safeChar = escapeHtml(row.char);
 
     const readingsHtml = row.items.map((it, idx) => `
-        <li class="batch-reading-item${idx === selectedIdx ? ' is-selected' : ''}"
+        <li class="batch-reading-item${idx === selectedIdx ? ' is-active' : ''}"
             tabindex="0"
             data-select-occ="${row.occIdx}" data-select-reading="${idx}">
             <div class="batch-reading-head">
-                <span class="batch-reading-phonetic">${escapeHtml(it.y || '—')}</span>
-                <span class="batch-reading-pinyin">${escapeHtml(it.p || '—')}</span>
+                <span class="insp-phonetic">${escapeHtml(it.y || '—')}</span>
+                <span class="insp-pinyin">${escapeHtml(it.p || '—')}</span>
                 ${it.a ? `<span class="batch-reading-domain">${escapeHtml(it.a)}</span>` : ''}
             </div>
             <div class="batch-reading-meaning">${renderBatchReadingMeanings(it)}</div>
-            ${sameCharCount > 1 && row.items.length > 1 ? `<button type="button" class="batch-inspector-link batch-apply-all-btn" data-select-reading="${idx}" data-select-all-char="${safeChar}" title="將全篇所有“${safeChar}”均設為此讀音">全篇適用</button>` : ''}
+            ${sameCharCount > 1 && row.items.length > 1 ? `<button type="button" class="btn-outline batch-apply-all-btn" data-select-reading="${idx}" data-select-all-char="${safeChar}" title="將全篇所有“${safeChar}”均設為此讀音">全篇適用</button>` : ''}
         </li>`).join('');
 
     return `
-        <div class="batch-inspector">
-            <div class="batch-inspector-header">
-                <div class="batch-inspector-title">
+        <div class="inspector-panel">
+            <div class="panel-header">
+                <div class="inspector-title">
                     <span class="batch-inspector-char">${safeChar}</span>
-                    <span class="batch-inspector-sub">${row.items.length > 1 ? `共 ${row.items.length} 個讀音（點擊可切換此處標音）` : '單一讀音'}</span>
+                    <span class="inspector-sub">${row.items.length > 1 ? `共 ${row.items.length} 個讀音（點擊可切換此處標音）` : '單一讀音'}</span>
                 </div>
-                <div class="batch-inspector-actions">
-                    <button type="button" class="batch-inspector-link" data-char-search="${safeChar}">查閱完整詞條</button>
-                    <button type="button" class="batch-inspector-close" data-close-inspector="true">關閉</button>
+                <div class="inspector-actions">
+                    <button type="button" class="btn-outline" data-char-search="${safeChar}">查閱完整詞條</button>
+                    <button type="button" class="btn-outline" data-close-inspector="true">關閉</button>
                 </div>
             </div>
             <ul class="batch-reading-list">${readingsHtml}</ul>
@@ -3137,13 +2824,7 @@ function analyzeBatchRhymes(state) {
         g.entries.forEach(e => occToGroup.set(e.occIdx, g));
     });
 
-    const activeItem = state.activeOcc != null ? getChosenReadingItem(state.rows[state.activeOcc], state.selections) : null;
-    return {
-        groups,
-        occToGroup,
-        activePh: activeItem?._ph || null,
-        activeDomain: activeItem?.a || null,
-    };
+    return { groups, occToGroup };
 }
 
 function renderBatchRhymeSummary(analysis) {
@@ -3172,56 +2853,21 @@ function renderBatchRhymeSummary(analysis) {
 
     return `
         <div class="batch-rhyme-panel">
-            <div class="batch-rhyme-header">
+            <div class="panel-header">
                 <span class="batch-rhyme-sub">檢出<b>${analysis.groups.length}</b>組押韻（“詩/戰”表示該字音見於《詩經》或戰國韻例）</span>
-                <button type="button" class="filter-reset-btn" data-rhyme-group-reset="true"${batchActiveRhymeKey ? '' : ' hidden'}>顯示全部韻群</button>
+                <button type="button" class="btn-outline is-danger" data-rhyme-group-reset="true"${batchActiveRhymeKey ? '' : ' hidden'}>顯示全部韻群</button>
             </div>
             <div class="batch-rhyme-groups">${groupsHtml}</div>
         </div>`;
 }
 
-function renderBatchResults(text) {
-    const resultsDiv = $('results');
-    syncLayoutWidth(false);
-    const samePassage = Boolean(_batchState && _batchState.text === text);
-    const prevBodyScrollTop = samePassage ? (resultsDiv.querySelector('.batch-passage-body')?.scrollTop || 0) : 0;
-    if (!samePassage) _batchState = buildBatchState(text);
-    const state = _batchState;
-    const { rows, tokens, selections } = state;
-
-    if (!rows.length) {
-        resultsDiv.innerHTML = '<div class="no-result">未找到可標音的漢字<br><span>請輸入包含漢字的文本</span></div>';
-        return;
-    }
-
-    const totalChars = rows.length;
-    const foundChars = rows.filter(r => r.items.length > 0).length;
-    const polyphoneChars = rows.filter(r => r.items.length > 1).length;
-    const truncationNote = state.totalInputLen > BATCH_MAX_LENGTH ? `，已截取前${BATCH_MAX_LENGTH}字` : '';
-    const rhymeAnalysis = analyzeBatchRhymes(state);
-
-    const toolbarHtml = `
-        <div class="batch-actions">
-            <div class="batch-actions-group">
-                <div class="view-switch">
-                    <button type="button" class="${batchRubyField === 'y' ? 'active' : ''}" data-batch-ruby="y">擬音</button>
-                    <button type="button" class="${batchRubyField === 'p' ? 'active' : ''}" data-batch-ruby="p">拼音</button>
-                </div>
-                <div class="view-switch">
-                    <button type="button" class="${batchRhymeMode === 'clause' ? 'active' : ''}" data-batch-rhyme="clause" title="自動分析每句句尾韻腳並著色">句尾韻腳</button>
-                    <button type="button" class="${batchRhymeMode === 'all' ? 'active' : ''}" data-batch-rhyme="all" title="對全篇所有同韻部漢字著色">全篇同韻</button>
-                    <button type="button" class="${batchRhymeMode === 'off' ? 'active' : ''}" data-batch-rhyme="off">押韻: 關</button>
-                </div>
-                ${batchRhymeMode === 'clause' ? `
-                <button type="button" class="batch-rhyme-opt-btn${batchIgnoreParticles ? ' is-active' : ''}" data-batch-particles="true" title="句尾遇到「兮、之、止、矣、也」等虛詞時，自動取前一字為韻腳">忽略句尾虛詞</button>
-                ` : ''}
-            </div>
-            <div class="batch-actions-group">
-                <button type="button" data-batch-copy="text" title="複製為標音文本">複製標音文本</button>
-                <button type="button" data-batch-copy="tsv" title="複製為TSV格式">複製TSV</button>
-                <button type="button" data-batch-export="true" title="導出段落注音為圖片">📷 導出</button>
-            </div>
-        </div>`;
+function renderBatchPassageLines(state, rhymeAnalysis) {
+    const { rows, tokens, selections, activeOcc } = state;
+    const activeItem = (batchRhymeMode !== 'off' && activeOcc != null)
+        ? getChosenReadingItem(rows[activeOcc], selections)
+        : null;
+    const activeRhyme = activeItem?._ph?.broadRhyme || null;
+    const activeDomain = activeItem?.a || null;
 
     const linesHtml = [];
     let currentLine = '';
@@ -3243,36 +2889,76 @@ function renderBatchResults(text) {
         }
         const chosen = getChosenReadingItem(row, selections);
         const rhymeGroup = rhymeAnalysis?.occToGroup.get(row.occIdx);
-        const isPeer = state.activeOcc !== row.occIdx;
+        const isPeer = activeOcc !== row.occIdx;
         const classes = [
             'ruby-char',
             row.items.length > 1 && 'is-polyphone',
             selections.has(row.occIdx) && 'is-custom',
-            state.activeOcc === row.occIdx && 'is-active',
+            activeOcc === row.occIdx && 'is-active',
             rhymeGroup && `is-rhyme ${rhymeGroup.colorClass}`,
             batchActiveRhymeKey && (!rhymeGroup || rhymeGroup.key !== batchActiveRhymeKey) && 'is-rhyme-dimmed',
-            isPeer && rhymeAnalysis?.activePh && chosen._ph?.broadRhyme === rhymeAnalysis.activePh.broadRhyme && 'is-peer-rhyme',
-            isPeer && rhymeAnalysis?.activeDomain && chosen.a === rhymeAnalysis.activeDomain && 'is-peer-domain',
+            isPeer && activeRhyme && chosen._ph?.broadRhyme === activeRhyme && 'is-peer-rhyme',
+            isPeer && activeDomain && chosen.a === activeDomain && 'is-peer-domain',
         ].filter(Boolean).join(' ');
-        const tipParts = [
-            row.items.length > 1 ? `多音字（共${row.items.length}音）` : '點擊查看釋義',
-            rhymeGroup ? `韻群 ${rhymeGroup.tag} (${rhymeGroup.label})` : '',
-            chosen.a ? `諧聲域 ${chosen.a}` : '',
-        ].filter(Boolean);
         const badgeHtml = rhymeGroup ? `<sup class="rhyme-sup-tag">${escapeHtml(rhymeGroup.tag)}</sup>` : '';
-        const rhymeKeyAttr = rhymeGroup ? ` data-rhyme-key="${escapeHtml(rhymeGroup.key)}"` : '';
-        currentLine += `<ruby class="${classes}" data-occ-idx="${row.occIdx}"${rhymeKeyAttr} tabindex="0" title="${escapeHtml(tipParts.join('-'))}">${safeChar}${badgeHtml}<rt>${escapeHtml(chosen[batchRubyField] || '—')}</rt></ruby>`;
+        currentLine += `<ruby class="${classes}" data-occ-idx="${row.occIdx}" tabindex="0" title="${escapeHtml(formatBatchRubyTitle(row, chosen, rhymeGroup))}">${safeChar}${badgeHtml}<rt>${escapeHtml(chosen[batchRubyField] || '—')}</rt></ruby>`;
     });
     if (currentLine || !linesHtml.length) linesHtml.push(`<div class="batch-line">${currentLine}</div>`);
+    return linesHtml.join('');
+}
+
+function renderBatchResults(text) {
+    const resultsDiv = $('results');
+    syncLayoutWidth(false);
+    const samePassage = Boolean(_batchState && _batchState.text === text);
+    const prevBodyScrollTop = samePassage ? (resultsDiv.querySelector('.batch-passage-body')?.scrollTop || 0) : 0;
+    if (!samePassage) _batchState = buildBatchState(text);
+    const state = _batchState;
+    const { rows } = state;
+
+    if (!rows.length) {
+        resultsDiv.innerHTML = '<div class="no-result">未找到可標音的漢字<br><span>請輸入包含漢字的文本</span></div>';
+        return;
+    }
+
+    const totalChars = rows.length;
+    const foundChars = rows.filter(r => r.items.length > 0).length;
+    const polyphoneChars = rows.filter(r => r.items.length > 1).length;
+    const truncationNote = state.totalInputLen > BATCH_MAX_LENGTH ? `，已截取前${BATCH_MAX_LENGTH}字` : '';
+    const rhymeAnalysis = analyzeBatchRhymes(state);
+    state.rhymeAnalysis = rhymeAnalysis;
+
+    const toolbarHtml = `
+        <div class="batch-actions">
+            <div class="batch-actions-group">
+                <div class="view-switch">${renderOptionButtons([
+                    { val: 'y', label: '擬音' },
+                    { val: 'p', label: '拼音' },
+                ], batchRubyField, 'batch-ruby')}</div>
+                <div class="view-switch">${renderOptionButtons([
+                    { val: 'clause', label: '句尾韻腳', title: '自動分析每句句尾韻腳並著色' },
+                    { val: 'all',    label: '全篇同韻', title: '對全篇所有同韻部漢字著色' },
+                    { val: 'off',    label: '押韻: 關' },
+                ], batchRhymeMode, 'batch-rhyme')}</div>
+                ${batchRhymeMode === 'clause' ? `
+                <button type="button" class="batch-rhyme-opt-btn${batchIgnoreParticles ? ' is-active' : ''}" data-batch-particles="true" title="句尾遇到「兮、之、止、矣、也」等虛詞時，自動取前一字為韻腳">忽略句尾虛詞</button>
+                ` : ''}
+            </div>
+            <div class="batch-actions-group">
+                <button type="button" data-batch-copy="text" title="複製為標音文本">複製標音文本</button>
+                <button type="button" data-batch-copy="tsv" title="複製為TSV格式">複製TSV</button>
+                <button type="button" data-batch-export="true" title="導出段落注音為圖片">📷 導出</button>
+            </div>
+        </div>`;
 
     const bodyHtml = `
         <div id="batchRhymeSlot">${renderBatchRhymeSummary(rhymeAnalysis)}</div>
         <div id="batchInspectorSlot">${renderBatchInspector(state)}</div>
         <div class="batch-passage-card" data-char="批量標音">
-            <div class="batch-passage-hint">
+            <div class="panel-header batch-passage-hint">
                 <span>點擊漢字可預覽釋義並高亮全篇同韻/同諧聲域字${polyphoneChars > 0 ? `；虛線標記為多音字${polyphoneChars}處，點擊可切換讀音` : ''}</span>
             </div>
-            <div class="batch-passage-body">${linesHtml.join('')}</div>
+            <div class="batch-passage-body">${renderBatchPassageLines(state, rhymeAnalysis)}</div>
         </div>`;
 
     resultsDiv.innerHTML = `
@@ -3288,6 +2974,8 @@ function renderBatchResults(text) {
 }
 
 function setupEventListeners() {
+    const resultsEl = $('results');
+
     document.addEventListener('keydown', e => {
         if (e.defaultPrevented) return;
         const t = e.target;
@@ -3297,7 +2985,7 @@ function setupEventListeners() {
             e.preventDefault();
             getActiveInput()?.focus();
         } else if (e.key === 'Escape' && !e.isComposing && (!isTyping || (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) && !t.value)) {
-            if (_batchState?.activeOcc != null) {
+            if (activePageView === 'dict' && currentMode === 'batch' && _batchState?.activeOcc != null) {
                 toggleBatchOcc(_batchState.activeOcc);
             } else if (activePageView === 'syllable' && syllableTableState.activeCellKey) {
                 selectSyllableCell(syllableTableState.activeCellKey);
@@ -3309,7 +2997,7 @@ function setupEventListeners() {
 
     $('welcomeBtn')?.addEventListener('click', () => {
         if (activePageView !== 'dict' || currentQuery || hasActiveFilters()) resetToWelcome(false);
-        else $('results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        else resultsEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
 
     $('syllableTableBtn')?.addEventListener('click', () => {
@@ -3327,7 +3015,7 @@ function setupEventListeners() {
         if (!(e.target instanceof Element)) return;
         const actionBtn = e.target.closest('[data-filter-action]');
         if (actionBtn) {
-            if (actionBtn.dataset.filterAction === 'reset') clearAllFilters(true, true);
+            if (actionBtn.dataset.filterAction === 'reset') clearAllFilters(true, false);
             else if (actionBtn.dataset.filterAction === 'close') toggleFilterPanel(false);
             return;
         }
@@ -3339,35 +3027,28 @@ function setupEventListeners() {
             if (set.has(val)) set.delete(val);
             else set.add(val);
             renderPhonologyFilterPanel();
-            searchDict(true, { replaceUrl: true });
+            searchDict(false);
         }
     });
 
+    const isSylSearch = e => e.target instanceof HTMLInputElement && e.target.id === 'syllableSearchInput';
     const scheduleSyllableSearch = value => {
         if (syllableSearchTimer) clearTimeout(syllableSearchTimer);
         syllableSearchTimer = setTimeout(() => {
             syllableSearchTimer = null;
             syllableTableState.search = value;
             renderSyllableTable();
-            updateSearchUrl({ replace: true });
         }, 150);
     };
-    $('results')?.addEventListener('compositionstart', e => {
-        if (e.target instanceof HTMLInputElement && e.target.id === 'syllableSearchInput') {
-            syllableSearchComposing = true;
-        }
-    });
-    $('results')?.addEventListener('compositionend', e => {
-        if (e.target instanceof HTMLInputElement && e.target.id === 'syllableSearchInput') {
+    resultsEl?.addEventListener('compositionstart', e => { if (isSylSearch(e)) syllableSearchComposing = true; });
+    resultsEl?.addEventListener('compositionend', e => {
+        if (isSylSearch(e)) {
             syllableSearchComposing = false;
             scheduleSyllableSearch(e.target.value);
         }
     });
-    $('results')?.addEventListener('input', e => {
-        if (e.target instanceof HTMLInputElement && e.target.id === 'syllableSearchInput') {
-            if (syllableSearchComposing || e.isComposing) return;
-            scheduleSyllableSearch(e.target.value);
-        }
+    resultsEl?.addEventListener('input', e => {
+        if (isSylSearch(e) && !syllableSearchComposing && !e.isComposing) scheduleSyllableSearch(e.target.value);
     });
 
     $('themeToggle')?.addEventListener('click', () => {
@@ -3379,27 +3060,22 @@ function setupEventListeners() {
 
     const searchInput = $('searchInput');
     const batchInput = $('batchInput');
-    [searchInput, batchInput].forEach(el => el?.addEventListener('input', () => {
-        isSampleQuery = false;
-        syncClearButton();
-    }));
-
-    searchInput?.addEventListener('keydown', e => {
-        if (e.key === 'Enter' && !e.isComposing) triggerUserSearch();
-        else if (e.key === 'Escape' && searchInput.value) {
-            e.preventDefault();
-            clearSearchInputOnly(true);
-        }
-    });
-    batchInput?.addEventListener('keydown', e => {
-        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) {
-            e.preventDefault();
-            triggerUserSearch();
-        } else if (e.key === 'Escape' && batchInput.value) {
-            e.preventDefault();
-            clearSearchInputOnly(true);
-        }
-    });
+    for (const [el, requireMod] of [[searchInput, false], [batchInput, true]]) {
+        el?.addEventListener('input', () => {
+            isSampleQuery = false;
+            syncClearButton();
+        });
+        el?.addEventListener('keydown', e => {
+            if (e.key === 'Enter' && !e.isComposing && (!requireMod || e.ctrlKey || e.metaKey)) {
+                if (requireMod) e.preventDefault();
+                triggerUserSearch();
+            } else if (e.key === 'Escape' && !requireMod && el.value) {
+                // 批量框內容可能很長，Esc 不清空，只能用 ✕ 按鈕清空。
+                e.preventDefault();
+                clearSearchInputOnly(true);
+            }
+        });
+    }
     $('searchBtn')?.addEventListener('click', e => {
         if (e.currentTarget.dataset.action === 'retry') initDictionary();
         else triggerUserSearch();
@@ -3420,7 +3096,7 @@ function setupEventListeners() {
                 if (nextMode === 'batch' && !batchInput?.value.trim() && searchInput?.value.trim()) {
                     if (batchInput) batchInput.value = searchInput.value;
                 } else if (prevMode === 'batch' && !searchInput?.value.trim() && batchInput?.value.trim()) {
-                    const singleLine = batchInput.value.replace(/\s+/g, ' ').trim();
+                    const singleLine = cleanSpaces(batchInput.value);
                     if (singleLine.length <= 100 && searchInput) searchInput.value = singleLine;
                 }
             }
@@ -3435,9 +3111,14 @@ function setupEventListeners() {
         if (bar) bar.hidden = true;
     });
 
-    $('results')?.addEventListener('click', handleResultsClick);
-    $('results')?.addEventListener('keydown', e => {
+    resultsEl?.addEventListener('click', handleResultsClick);
+    resultsEl?.addEventListener('keydown', e => {
         if ((e.key !== 'Enter' && e.key !== ' ') || !(e.target instanceof Element)) return;
+        const sylCell = e.target.closest('.syl-cell[data-syl-cell]');
+        if (sylCell) {
+            e.preventDefault();
+            return selectSyllableCell(sylCell.dataset.sylCell, { scrollInspector: true });
+        }
         const rubyChar = e.target.closest('.ruby-char[data-occ-idx]');
         if (rubyChar && _batchState) {
             e.preventDefault();
@@ -3454,20 +3135,15 @@ function setupEventListeners() {
     });
 
     const historyEl = $('searchHistory');
-    const applyHistoryItem = itemEl => {
-        const sig = itemEl.dataset.historySig;
-        const record = sig ? readSearchHistory().find(h => historyEntrySignature(h) === sig) : null;
-        if (record) applySearch(record.query, record.mode, false, record.filters || null);
-        else applySearch(itemEl.dataset.query, itemEl.dataset.mode, false, null);
-    };
+    const applyHistoryItem = itemEl => applySearch(itemEl.dataset.query, itemEl.dataset.mode, false, { clearFilters: true });
     historyEl?.addEventListener('click', e => {
         if (!(e.target instanceof Element)) return;
         if (e.target.closest('.history-clear-btn')) return updateSearchHistory(() => [], true);
         const item = e.target.closest('.history-item');
         if (!item) return;
         if (e.target.closest('.history-item-delete')) {
-            const sig = item.dataset.historySig;
-            updateSearchHistory(h => h.filter(entry => historyEntrySignature(entry) !== sig), true);
+            const { query, mode } = item.dataset;
+            updateSearchHistory(h => h.filter(entry => !(entry.query === query && entry.mode === mode)), true);
         } else {
             applyHistoryItem(item);
         }
