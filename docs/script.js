@@ -9,7 +9,10 @@ const DICT_CACHE = 'pboc-dict-v1';
 const DICT_URLS = ['base.json.gz', 'extra.json.gz'];
 const DICT_VERSION_URL = 'data-version.json';
 const DICT_RELEASE_PREFIX = `${DICT_CACHE}-release-`;
+const LEGACY_CACHE_PREFIXES = ['nocm-', 'poc-'];
 const DICT_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
+const IS_LOCALHOST = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+const SHELL_FALLBACK_URLS = ['index.html', 'styles.css', 'script.js'];
 
 const SEARCH_MODES = new Set(['default', 'exact', 'regex', 'meaning', 'batch']);
 const MODE_LABELS = { default: '默認', exact: '精確', regex: '正則', meaning: '釋義', batch: '批量' };
@@ -17,17 +20,17 @@ const CANGJIE_CH1 = '蒼頡作書，以教後嗣。幼子承詔，謹慎敬戒�
 const MODE_DEFAULTS = {
     default: {
         text: '風雅頌',
-        placeholder: '示例：風雅頌（漢字、擬音、拼音、諧聲域分詞檢索）',
+        placeholder: '示例：風雅頌（繁體字頭、擬音、拼音、諧聲域分詞檢索）',
         tip: '填入默認模式示例“風雅頌”並查詢',
     },
     exact: {
         text: 'JANG',
-        placeholder: '示例：JANG（精確匹配單一字頭、擬音、拼音、聲首或諧聲域）',
+        placeholder: '示例：JANG（精確匹配單一繁體字頭、擬音、拼音、聲首或諧聲域）',
         tip: '填入精確模式示例“JANG”並查詢',
     },
     regex: {
         text: '^C\\.r',
-        placeholder: '示例：^C\\.r（正則匹配字頭、擬音、拼音或諧聲域）',
+        placeholder: '示例：^C\\.r（正則匹配繁體字頭、擬音、拼音或諧聲域）',
         tip: '填入正則模式示例“^C\\.r”（特殊來母）並查詢',
     },
     meaning: {
@@ -37,7 +40,7 @@ const MODE_DEFAULTS = {
     },
     batch: {
         text: CANGJIE_CH1,
-        placeholder: `示例（《蒼頡篇》第一章，點“示例”即可標音）：\n${CANGJIE_CH1}`,
+        placeholder: `示例（《蒼頡篇》第一章）：\n${CANGJIE_CH1}`,
         tip: '填入《蒼頡篇》第一章示例並批量標音',
     },
 };
@@ -53,15 +56,18 @@ const DICT_STALL_TIMEOUT = 15000;
 const REDOS_PATTERN = /(\(.*\*.*\*|\(.*\+.*\+|\(\?=.*\*|\(\?!.*\*|(\.\*){3,}|\(\w+\+\)\+|\(\w+\*\)\+)/;
 
 const IMAGE_EXPORT_URL = 'vendor/html-to-image.min.js';
-const IMAGE_EXPORT_TIMEOUT = 15000;
-const EXPORT_FONT_WAIT_MS = 1500;
+const IMAGE_EXPORT_TIMEOUT = 12000;
+const EXPORT_FONT_WAIT_MS = 1200;
+const EXPORT_FONT_STAGE_TIMEOUT = 5000;
+const EXPORT_SLICE_TIMEOUT = 3500;
+const EXPORT_SLICE_CONCURRENCY = 6;
+const EXPORT_EXCLUDED_CLASSES = ['copy-btn', 'export-btn', 'batch-passage-hint', 'box-resize-grip', 'box-resize-edge'];
 
 const DEFAULT_PAGE_SIZE = 50;
 const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
 const PAGE_SIZE_STORAGE_KEY = 'pboc-page-size';
 const HISTORY_STORAGE_KEY = 'pboc-search-history';
 const THEME_STORAGE_KEY = 'pboc-theme';
-const VIEW_STORAGE_KEY = 'pboc-result-view';
 const HISTORY_MAX = 20;
 const SORT_OPTIONS = [
     { value: 'default',  label: '默認順序', field: null },
@@ -69,19 +75,20 @@ const SORT_OPTIONS = [
     { value: 'phonetic', label: '按擬音',   field: 'y' },
     { value: 'domain',   label: '按諧聲域', field: 'a' },
 ];
-const zhCollator = new Intl.Collator('zh', { sensitivity: 'base' });
+const zhCollator = new Intl.Collator('en', { numeric: true, sensitivity: 'variant' });
 
 const TONE_CLASSES = { 平: 'tone-ping', 上: 'tone-shang', 去: 'tone-qu', 入: 'tone-ru' };
 const TONE_LIST = Object.entries(TONE_CLASSES);
 
 const INITIAL_GROUP_DEFS = [
-    { key: 'labial',     label: '唇音',       initials: ['p', 'pʰ', 'b', 'm', 'm̥'] },
-    { key: 'dental',     label: '舌尖塞/鼻',  initials: ['t', 'st', 'tʰ', 'd', 'n', 'n̥'] },
-    { key: 'sibilant',   label: '齒音',       initials: ['ts', 'tsʰ', 'dz', 's'] },
-    { key: 'liquid',     label: '邊/流音',    initials: ['l', 'l̥', 'sl', 'ml', 'r', 'r̥', 'C.r', 'L'] },
-    { key: 'palatal',    label: '羊系',       initials: ['j', 'j̊', 'kj', 'kʰj', 'sj', 'mj'] },
-    { key: 'velar',      label: '舌根/喉音',  initials: ['k', 'kʰ', 'g', 'ŋ', 'ŋ̊', 'h', 'ʔ'] },
-    { key: 'labiovelar', label: '圓唇舌根/喉', initials: ['kw', 'kʰw', 'gw', 'ŋw', 'w', 'ẘ', 'ʔw'] },
+    { key: 'labial',     label: 'P,M',       initials: ['p', 'pʰ', 'b', 'm', 'm̥'] },
+    { key: 'dental',     label: 'T,N',  initials: ['t', 'st', 'tʰ', 'd', 'n', 'n̥'] },
+    { key: 'sibilant',   label: 'TS',       initials: ['ts', 'tsʰ', 'dz', 's'] },
+    { key: 'lateral',     label: 'L',    initials: ['l', 'l̥', 'sl', 'ml'] },
+    { key: 'liquid',     label: 'R',    initials: ['r', 'r̥', 'C.r'] },
+    { key: 'palatal',    label: 'J',       initials: ['j', 'j̊', 'kj', 'kʰj', 'sj', 'mj'] },
+    { key: 'velar',      label: 'K',  initials: ['k', 'kʰ', 'g', 'ŋ', 'ŋ̊', 'h', 'ʔ'] },
+    { key: 'labiovelar', label: 'W', initials: ['kw', 'kʰw', 'gw', 'ŋw', 'w', 'ẘ', 'ʔw'] },
 ];
 const INITIAL_TO_GROUP = new Map();
 const CANONICAL_INITIALS = [];
@@ -118,8 +125,8 @@ const SYLLABLE_RHYME_ROWS = RHYME_KEYS.map(key => {
     return {
         key,
         vGroup: key[0],
-        label: b ? `-${a} / -${b}` : (key === 'a' ? '-a / -ia' : `-${key}`),
-        enterNote: b ? `入: -${b}` : (key.endsWith('r') ? '乾尾 -r' : '陰 / 去'),
+        label: b ? `-${a}/-${b}` : (key === 'a' ? '-a/-ia' : `-${key}`),
+        enterNote: b ? `入:-${b}` : (key.endsWith('r') ? '乾尾 -r' : '陰/去'),
     };
 });
 const CODA_PAIR = {
@@ -151,7 +158,11 @@ const FILTER_GROUPS = [
     {
         dim: 'ig',
         label: '聲母組',
-        options: INITIAL_GROUP_DEFS.map(g => ({ value: g.key, label: g.label, tip: g.initials.join(', ') })),
+        options: INITIAL_GROUP_DEFS.map(g => ({
+            value: g.key,
+            label: g.label,
+            sub: g.initials.join(' '),
+        })),
     },
     {
         dim: 'feat',
@@ -159,7 +170,7 @@ const FILTER_GROUPS = [
         options: INITIAL_FEATURE_DEFS.map(f => ({
             value: f.value,
             label: f.label,
-            tip: f.initials.map(s => `${s}${f.suffix || ''}`).join(', '),
+            sub: (f.value === 'cr' || f.value === 'kj') ? '' : f.initials.map(s => `${s}${f.suffix || ''}`).join(' '),
         })),
     },
     {
@@ -225,12 +236,18 @@ const BRACKET_CLOSERS = new Set(BRACKET_PAIRS.values());
 
 let dictionaryLoading = false;
 let dictionaryReady = false;
+let extraLoading = false;
 let extraLoaded = false;
 let extraLoadFailed = false;
+let extraLoadPromise = null;
 let pendingUserSearch = false;
 let isSampleQuery = false;
 let dictionaryRefreshPromise = null;
-let updateNotifiedKind = null;
+let currentDictionarySource = null;
+let stagedDictionaryRelease = null;
+let swRegistration = null;
+let manualUpdateBusy = false;
+const pendingUpdateKinds = new Set();
 let extraStatusTimer = null;
 let lastSelectedMode = 'default';
 let cachedHighlightQuery = '';
@@ -240,8 +257,14 @@ let batchRubyField = 'y';
 let batchRhymeMode = 'clause';
 let batchIgnoreParticles = true;
 let batchActiveRhymeKey = null;
+const batchBoxHeights = {
+    rhyme: null,
+    passage: null,
+    inspector: null,
+};
 let imageExportLoader = null;
-const cachedFontEmbedCSS = new Map();
+const fontSliceDataCache = new Map();
+const parsedSheetFontRules = new WeakMap();
 
 let activePageView = 'dict';
 let filterPanelOpen = false;
@@ -255,7 +278,7 @@ let syllableGridGen = 0;
 let syllableViewClock = 0;
 const SYLLABLE_HTML_CACHE_MAX = 6;
 const SYLLABLE_VIEW_CACHE_MAX = 3;
-// 不支持 content-visibility 的瀏覽器上隱藏的整表仍會參與排版，此時不緩存 DOM。
+
 const SYLLABLE_VIEW_CACHEABLE = Boolean(window.CSS?.supports?.('content-visibility', 'hidden'));
 let syllableSearchTimer = null;
 let syllableSearchComposing = false;
@@ -277,7 +300,6 @@ let currentMode = 'default';
 let currentSort = 'default';
 let currentPage = 1;
 let pageSize = normalizePageSize(readStorage(PAGE_SIZE_STORAGE_KEY));
-let resultView = readStorage(VIEW_STORAGE_KEY) === 'table' ? 'table' : 'card';
 
 const cleanSpaces = s => String(s || '').replace(/\s+/g, ' ').trim();
 const clipText = (s, max) => s.length > max ? `${s.slice(0, max - 2).replace(/[，、；：\s]+$/, '')}…` : s;
@@ -325,17 +347,64 @@ window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change'
     if (!readStorage(THEME_STORAGE_KEY)) applyTheme(e.matches ? 'dark' : 'light');
 });
 
-function showUpdateNotification(kind = 'dict') {
-    if (updateNotifiedKind === kind) return;
-    updateNotifiedKind = kind;
-    const bar = $('updateBar');
+function formatReleaseShort(release) {
+    if (!release?.version) return '未知';
+    const ts = Date.parse(release.updatedAt);
+    if (!Number.isFinite(ts)) return release.version;
+    const time = new Intl.DateTimeFormat(undefined, {
+        month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+    }).format(new Date(ts));
+    return `${release.version} - ${time}`;
+}
+
+function syncUpdateButton() {
+    const hasUpdate = pendingUpdateKinds.size > 0;
+    const btn = $('checkUpdateBtn');
+    const dot = $('updateDot');
+    if (btn) {
+        btn.disabled = manualUpdateBusy;
+        btn.classList.toggle('is-busy', manualUpdateBusy);
+        btn.classList.toggle('has-update', hasUpdate);
+    }
+    if (dot) dot.hidden = !hasUpdate;
+}
+
+function showUpdateNotification(kind = 'dict', { forceShow = false } = {}) {
+    const beforeSize = pendingUpdateKinds.size;
+    pendingUpdateKinds.add(kind);
+    const hasPage = pendingUpdateKinds.has('page');
+    const hasDict = pendingUpdateKinds.has('dict');
     const text = $('updateBarText');
     if (text) {
-        text.textContent = kind === 'page'
-            ? '頁面有新版本已就緒，重新載入即可使用'
-            : '字庫有新版本已下載至本地，重新載入即可使用';
+        text.textContent = hasPage && hasDict
+            ? '頁面與字庫均有新版本已就緒，重新載入即可使用'
+            : hasPage
+                ? '頁面有新版本已就緒，重新載入即可使用'
+                : '字庫有新版本已下載至本地，重新載入即可使用';
     }
-    if (bar) bar.hidden = false;
+    const bar = $('updateBar');
+    if (bar && (pendingUpdateKinds.size !== beforeSize || forceShow)) bar.hidden = false;
+    syncUpdateButton();
+}
+
+function showFloatingNotice(text, { isError = false, duration = 3200 } = {}) {
+    const status = $('extraStatus');
+    if (!status) return;
+    if (extraStatusTimer) {
+        clearTimeout(extraStatusTimer);
+        extraStatusTimer = null;
+    }
+    if (text != null) {
+        status.textContent = text;
+        status.classList.toggle('is-error', isError);
+    }
+    status.hidden = false;
+    if (duration > 0) {
+        extraStatusTimer = setTimeout(() => {
+            status.hidden = true;
+            extraStatusTimer = null;
+        }, duration);
+    }
 }
 
 function addToIndex(index, key, item) {
@@ -371,18 +440,16 @@ function parsePhonology(y) {
 
     let initial = onset;
     let medCode = '';
-    if (onset.startsWith('C.r')) {
-        initial = 'C.r'; medCode = onset.slice(3);
-    } else if (onset.startsWith('r̥')) {
-        initial = 'r̥'; medCode = onset.slice(2);
-    } else if (onset.startsWith('r')) {
-        initial = 'r'; medCode = onset.slice(1);
+    const rPrefix = ['C.r', 'r̥', 'r'].find(p => onset.startsWith(p));
+    if (rPrefix) {
+        initial = rPrefix;
+        medCode = onset.slice(rPrefix.length);
     } else {
         const m2 = onset.match(/^(.+?)(ˤ?r?)$/);
         if (m2) [, initial, medCode] = m2;
     }
 
-    const medKey = medCode === 'ˤr' ? 'phrr' : (medCode === 'ˤ' ? 'phr' : (medCode === 'r' ? 'r' : 'none'));
+    const medKey = { '': 'none', r: 'r', 'ˤ': 'phr', 'ˤr': 'phrr' }[medCode] || 'none';
     const initialGroup = INITIAL_TO_GROUP.get(initial) || 'other';
 
     let tone = '平';
@@ -420,14 +487,59 @@ function parsePhonology(y) {
     };
 }
 
+function fnv1aUpdate(h, str) {
+    for (const ch of str) {
+        const cp = ch.codePointAt(0);
+        h = Math.imul(h ^ (cp & 0xffff), 0x01000193) >>> 0;
+        if (cp > 0xffff) h = Math.imul(h ^ (cp >>> 16), 0x01000193) >>> 0;
+    }
+    return Math.imul(h ^ 10, 0x01000193) >>> 0;
+}
+
+function computeBaseSig(records) {
+    let h = 0x811c9dc5;
+    for (const r of records) {
+        h = fnv1aUpdate(h, `${r.z || ''}\t${r.y || ''}\t${r.p || ''}\t${r.a || ''}`);
+    }
+    return h.toString(16).padStart(8, '0');
+}
+
+function computeExtraSig(records) {
+    let h = 0x811c9dc5;
+    for (const r of records) {
+        const d = Array.isArray(r?.d) ? r.d : null;
+        const dm = d && typeof d[0] === 'string' ? d[0] : '';
+        const dl = d && Array.isArray(d[1]) ? d[1].length : 0;
+        const d0 = dl > 0 && typeof d[1][0] === 'string' && d[1][0] ? d[1][0].codePointAt(0) : 0;
+        const n0 = typeof r?.n === 'string' && r.n ? r.n.codePointAt(0) : 0;
+        h = fnv1aUpdate(h, `${r?.m || ''}\t${r?.s ?? ''}\t${r?.q ?? ''}\t${dm}\t${dl}\t${d0}\t${n0}`);
+    }
+    return h.toString(16).padStart(8, '0');
+}
+
+function slimExtraEntry(r) {
+    const out = {};
+    if (r) {
+        if (r.m) out.m = r.m;
+        if (r.s === 1) out.s = 1;
+        if (r.q === 1) out.q = 1;
+        if (r.d) out.d = r.d;
+        if (r.n) out.n = r.n;
+    }
+    return out;
+}
+
 function buildBaseIndexes() {
-    BASE_INDEX_KEYS.forEach(k => exactIndexes[k].clear());
+    ALL_INDEX_KEYS.forEach(k => exactIndexes[k].clear());
     syllableGridCache = null;
+    cachedSortedSource = null;
+    cachedSortedList = null;
 
     dictData.forEach(item => {
         if (!item._ph && item.y) item._ph = parsePhonology(item.y);
         item._lcYP = `${item.y || ''}\0${item.p || ''}`.toLowerCase();
         BASE_INDEX_KEYS.forEach(k => addToIndex(exactIndexes[k], item[k], item));
+        if (item.m) addToIndex(exactIndexes.m, item.m, item);
     });
 }
 
@@ -439,7 +551,35 @@ function decodeExtraInWorker(buffer, compressed) {
                 if (typeof DecompressionStream === 'undefined') throw new Error('NO_DECOMPRESSION_STREAM');
                 stream = stream.pipeThrough(new DecompressionStream('gzip'));
             }
-            self.postMessage({ ok: true, data: JSON.parse(await new Response(stream).text()) });
+            const raw = JSON.parse(await new Response(stream).text());
+            if (!Array.isArray(raw)) throw new Error('擴展字庫格式無效');
+            let h = 0x811c9dc5;
+            const upd = (acc, str) => {
+                for (const ch of str) {
+                    const cp = ch.codePointAt(0);
+                    acc = Math.imul(acc ^ (cp & 0xffff), 0x01000193) >>> 0;
+                    if (cp > 0xffff) acc = Math.imul(acc ^ (cp >>> 16), 0x01000193) >>> 0;
+                }
+                return Math.imul(acc ^ 10, 0x01000193) >>> 0;
+            };
+            const data = raw.map(r => {
+                const out = {};
+                if (r) {
+                    if (r.m) out.m = r.m;
+                    if (r.s === 1) out.s = 1;
+                    if (r.q === 1) out.q = 1;
+                    if (r.d) out.d = r.d;
+                    if (r.n) out.n = r.n;
+                }
+                const d = Array.isArray(out.d) ? out.d : null;
+                const dm = d && typeof d[0] === 'string' ? d[0] : '';
+                const dl = d && Array.isArray(d[1]) ? d[1].length : 0;
+                const d0 = dl > 0 && typeof d[1][0] === 'string' && d[1][0] ? d[1][0].codePointAt(0) : 0;
+                const n0 = typeof out.n === 'string' && out.n ? out.n.codePointAt(0) : 0;
+                h = upd(h, (out.m || '') + '\\t' + (out.s ?? '') + '\\t' + (out.q ?? '') + '\\t' + dm + '\\t' + dl + '\\t' + d0 + '\\t' + n0);
+                return out;
+            });
+            self.postMessage({ ok: true, data, extraSig: h.toString(16).padStart(8, '0') });
         } catch (err) {
             self.postMessage({ ok: false, message: err && err.message ? err.message : String(err) });
         }
@@ -460,7 +600,7 @@ function decodeExtraInWorker(buffer, compressed) {
         };
         worker.onmessage = ({ data }) => {
             cleanup();
-            if (data?.ok) resolve(data.data);
+            if (data?.ok) resolve({ data: data.data, extraSig: data.extraSig });
             else reject(new Error(data?.message || 'Worker 解析失敗'));
         };
         worker.onerror = err => {
@@ -526,9 +666,41 @@ async function streamAndParseJson(response, progressCallback, { compressed = fal
     return JSON.parse(await new Response(stream).text());
 }
 
-function validateDictionaryPair(base, extra) {
+function makeMismatchError(message) {
+    const err = new Error(message);
+    err.code = 'DICT_MISMATCH';
+    return err;
+}
+
+function validateBaseData(base, source = null) {
+    if (!Array.isArray(base) || !base.length) {
+        throw new Error('基礎字庫無效');
+    }
+    if (Number.isInteger(source?.count) && base.length !== source.count) {
+        throw makeMismatchError(`基礎字庫條目數不匹配（${base.length}/${source.count}）`);
+    }
+    const sig = computeBaseSig(base);
+    if (source?.baseSig && sig !== source.baseSig) {
+        throw makeMismatchError('基礎字庫校驗摘要不匹配');
+    }
+    if (source) source._verifiedBaseSig = sig;
+    return sig;
+}
+
+function validateDictionaryPair(base, extra, source = null, precomputedExtraSig = null) {
     if (!Array.isArray(base) || !Array.isArray(extra) || !base.length || base.length !== extra.length) {
-        throw new Error('基礎字庫與擴展字庫不完整或條目數不一致');
+        throw makeMismatchError('基礎字庫與擴展字庫不完整或條目數不一致');
+    }
+    if (Number.isInteger(source?.count) && extra.length !== source.count) {
+        throw makeMismatchError('擴展字庫與當前版本條目數不一致');
+    }
+    const bSig = source?._verifiedBaseSig || computeBaseSig(base);
+    if (source?.baseSig && bSig !== source.baseSig) {
+        throw makeMismatchError('基礎字庫與當前版本校驗不一致');
+    }
+    const eSig = precomputedExtraSig || computeExtraSig(extra);
+    if (source?.extraSig && eSig !== source.extraSig) {
+        throw makeMismatchError('擴展字庫與當前基礎字庫版本不一致');
     }
 }
 
@@ -542,35 +714,75 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
     }
 }
 
-async function fetchDictionaryVersion() {
-    const response = await fetchWithTimeout(DICT_VERSION_URL, { cache: 'no-store' });
+async function fetchDictionaryVersion({ bypassCache = false } = {}) {
+    const requestUrl = new URL(DICT_VERSION_URL, document.baseURI);
+    if (bypassCache) requestUrl.searchParams.set('_t', String(Date.now()));
+    const response = await fetchWithTimeout(requestUrl.href, { cache: 'no-store' });
     if (!response.ok) throw new Error(`字庫版本檢查失敗：${response.status}`);
     const release = await response.json();
     if (!release || typeof release.version !== 'string' || !/^[\w.-]{1,80}$/.test(release.version) ||
         !Number.isFinite(Date.parse(release.updatedAt))) {
         throw new Error('字庫版本資訊無效');
     }
-    return { version: release.version, updatedAt: release.updatedAt };
+    return {
+        version: release.version,
+        updatedAt: release.updatedAt,
+        count: Number.isInteger(release.count) && release.count > 0 ? release.count : null,
+        baseSig: typeof release.baseSig === 'string' && /^[\da-f]{8}$/i.test(release.baseSig) ? release.baseSig.toLowerCase() : null,
+        extraSig: typeof release.extraSig === 'string' && /^[\da-f]{8}$/i.test(release.extraSig) ? release.extraSig.toLowerCase() : null,
+    };
+}
+
+function isSameDictionaryRelease(a, b) {
+    if (!a || !b || a.version !== b.version) return false;
+    const ta = Date.parse(a.updatedAt);
+    const tb = Date.parse(b.updatedAt);
+    if (Number.isFinite(ta) && Number.isFinite(tb) ? ta !== tb : a.updatedAt !== b.updatedAt) return false;
+    if (a.baseSig && b.baseSig && a.baseSig !== b.baseSig) return false;
+    if (a.extraSig && b.extraSig && a.extraSig !== b.extraSig) return false;
+    return true;
+}
+
+function toDictionaryMeta(source, checkedAt = source?.checkedAt) {
+    if (!source) return null;
+    return {
+        version: source.version,
+        updatedAt: source.updatedAt,
+        cacheName: source.cacheName,
+        count: source.count ?? null,
+        baseSig: source.baseSig ?? null,
+        extraSig: source.extraSig ?? null,
+        hasBase: Boolean(source.hasBase ?? true),
+        hasExtra: Boolean(source.hasExtra),
+        checkedAt: Number.isFinite(checkedAt) ? checkedAt : Date.now(),
+        networkVerifiedAt: source.networkVerifiedAt || 0,
+        _verifiedBaseSig: source._verifiedBaseSig || null,
+    };
 }
 
 async function readCachedDictionarySource() {
     if (!('caches' in window)) return null;
     try {
+        if (!(await caches.has(DICT_CACHE))) return null;
         const stateCache = await caches.open(DICT_CACHE);
         const stateResponse = await stateCache.match(DICT_VERSION_URL);
         let state = null;
         try { state = stateResponse ? await stateResponse.json() : null; } catch (_error) {}
         if (!state || typeof state.version !== 'string' || typeof state.cacheName !== 'string' ||
-            !state.cacheName.startsWith(DICT_RELEASE_PREFIX)) {
+            !state.cacheName.startsWith(DICT_RELEASE_PREFIX) || !(await caches.has(state.cacheName))) {
             return null;
         }
         const cache = await caches.open(state.cacheName);
-        const responses = await Promise.all(DICT_URLS.map(url => cache.match(url)));
-        if (responses.some(r => !r)) return null;
+        const [baseResp, extraResp] = await Promise.all(DICT_URLS.map(url => cache.match(url)));
+        if (!baseResp) return null;
+        const responses = new Map([['base.json.gz', baseResp]]);
+        if (extraResp) responses.set('extra.json.gz', extraResp);
         return {
             ...state,
             fromCache: true,
-            responses: new Map(DICT_URLS.map((url, i) => [url, responses[i]])),
+            hasBase: true,
+            hasExtra: Boolean(extraResp),
+            responses,
             pendingFetches: new Map(),
         };
     } catch (error) {
@@ -580,108 +792,201 @@ async function readCachedDictionarySource() {
 }
 
 function createDictionarySource(release) {
+    const ts = Date.parse(release.updatedAt);
     return {
         ...release,
-        cacheName: `${DICT_RELEASE_PREFIX}${release.version}`,
+        cacheName: Number.isFinite(ts)
+            ? `${DICT_RELEASE_PREFIX}${release.version}-${ts}`
+            : `${DICT_RELEASE_PREFIX}${release.version}`,
         fromCache: false,
+        hasBase: false,
+        hasExtra: false,
+        networkVerifiedAt: Date.now(),
         responses: new Map(),
         pendingFetches: new Map(),
     };
 }
 
-// 版本號只在發佈字庫時變動，頁面、樣式更新不會使字庫重新下載。
 function fetchVersioned(url, source) {
     const requestUrl = new URL(url, document.baseURI);
-    requestUrl.searchParams.set('v', source.version);
+    const ts = Date.parse(source.updatedAt);
+    requestUrl.searchParams.set('v', Number.isFinite(ts) ? `${source.version}-${ts}` : source.version);
     return fetchWithTimeout(requestUrl.href, {}, DICT_STALL_TIMEOUT);
-}
-
-function prefetchGzResponse(url, source) {
-    if (source.responses.has(url) || source.pendingFetches.has(url)) return;
-    const promise = fetchVersioned(url, source);
-    promise.catch(() => {});
-    source.pendingFetches.set(url, promise);
 }
 
 async function getDictionarySource() {
     return (await readCachedDictionarySource()) || createDictionarySource(await fetchDictionaryVersion());
 }
 
-// 返回可直接讀取的 Response；source.responses 內保留未讀取的副本供保存與重試。
 async function getGzResponse(url, source) {
-    const cached = source.responses.get(url);
+    const cached = source.responses?.get(url);
     if (cached) return cached.clone();
-    const pending = source.pendingFetches.get(url);
-    source.pendingFetches.delete(url);
+    if ('caches' in window && source.cacheName) {
+        try {
+            if (await caches.has(source.cacheName)) {
+                const cache = await caches.open(source.cacheName);
+                const diskCached = await cache.match(url);
+                if (diskCached) return diskCached;
+            }
+        } catch (_e) {}
+    }
+    const pending = source.pendingFetches?.get(url);
+    source.pendingFetches?.delete(url);
     const response = await (pending || fetchVersioned(url, source));
     if (!response.ok) throw new Error(`請求${url}失敗：${response.status}`);
-    source.responses.set(url, response.clone());
+    source.responses?.set(url, response.clone());
     return response;
 }
 
 function getSourceUpdatedAt(url, source) {
-    return Date.parse(source.updatedAt) || Date.parse(source.responses.get(url)?.headers.get('last-modified') || '') || null;
+    return Date.parse(source.updatedAt) || Date.parse(source.responses?.get(url)?.headers.get('last-modified') || '') || null;
 }
 
 async function loadGzJson(url, source, progressCallback = null, { inWorker = false, onDecodeStart = null } = {}) {
     const response = await getGzResponse(url, source);
     const compressed = isCompressed(response);
     let data;
+    let extraSig = null;
     if (inWorker && typeof Worker === 'function' && typeof Blob === 'function') {
         try {
             const buffer = await (response.body
                 ? new Response(bodyWithProgress(response, progressCallback)).arrayBuffer()
                 : response.arrayBuffer());
             if (onDecodeStart) onDecodeStart();
-            data = await decodeExtraInWorker(buffer, compressed);
+            const workerRes = await decodeExtraInWorker(buffer, compressed);
+            data = workerRes.data;
+            extraSig = workerRes.extraSig;
         } catch (err) {
             console.warn('Worker 解析失敗，回退主線程解析:', err);
-            const retryResp = source.responses.get(url)?.clone();
+            const retryResp = source.responses?.get(url)?.clone();
             if (!retryResp) throw err;
-            data = await streamAndParseJson(retryResp, null, { compressed: isCompressed(retryResp) });
+            const raw = await streamAndParseJson(retryResp, null, { compressed: isCompressed(retryResp) });
+            data = Array.isArray(raw) ? raw.map(slimExtraEntry) : raw;
         }
     } else {
-        data = await streamAndParseJson(response, progressCallback, { compressed });
+        const raw = await streamAndParseJson(response, progressCallback, { compressed });
+        data = (url === 'extra.json.gz' && Array.isArray(raw)) ? raw.map(slimExtraEntry) : raw;
     }
-    return { data, updatedAt: getSourceUpdatedAt(url, source) };
+    return { data, extraSig, updatedAt: getSourceUpdatedAt(url, source) };
 }
 
-async function cleanupOldDictCaches(keepCacheName) {
+async function cleanupOldDictCaches(keepNames, { cleanStateEntries = true } = {}) {
+    if (!('caches' in window)) return;
+    const keepSet = new Set(Array.isArray(keepNames) ? keepNames.filter(Boolean) : [keepNames].filter(Boolean));
     try {
         const keys = await caches.keys();
         await Promise.all(
-            keys.filter(k => k.startsWith(DICT_RELEASE_PREFIX) && k !== keepCacheName)
-                .map(k => caches.delete(k))
+            keys.filter(k =>
+                k === 'pboc-fonts-v1' ||
+                LEGACY_CACHE_PREFIXES.some(p => k.startsWith(p)) ||
+                (k.startsWith('pboc-dict') && k !== DICT_CACHE && !keepSet.has(k))
+            ).map(k => caches.delete(k))
         );
+        if (cleanStateEntries && keys.includes(DICT_CACHE)) {
+            const stateCache = await caches.open(DICT_CACHE);
+            const reqs = await stateCache.keys();
+            await Promise.all(
+                reqs.filter(req => !new URL(req.url).pathname.endsWith(`/${DICT_VERSION_URL}`))
+                    .map(req => stateCache.delete(req))
+            );
+        }
+        for (const name of keepSet) {
+            if (!keys.includes(name)) continue;
+            const relCache = await caches.open(name);
+            const reqs = await relCache.keys();
+            await Promise.all(
+                reqs.filter(req => {
+                    const p = new URL(req.url).pathname;
+                    return !DICT_URLS.some(u => p.endsWith(`/${u}`));
+                }).map(req => relCache.delete(req))
+            );
+        }
     } catch (_e) {}
 }
 
-async function saveDictionaryState(source) {
+async function saveDictionaryState(source, { hasExtra = source?.hasExtra } = {}) {
+    if (!('caches' in window) || !source) return false;
     const cache = await caches.open(DICT_CACHE);
     let current;
     try { current = await (await cache.match(DICT_VERSION_URL))?.json(); } catch (_error) {}
     if (Date.parse(current?.updatedAt) > Date.parse(source.updatedAt)) return false;
+    const sameCache = current?.cacheName === source.cacheName;
+    const nextHasExtra = Boolean(hasExtra || (sameCache && current?.hasExtra));
     await cache.put(DICT_VERSION_URL, new Response(JSON.stringify({
         version: source.version,
         updatedAt: source.updatedAt,
         cacheName: source.cacheName,
+        count: source.count ?? current?.count ?? null,
+        baseSig: source.baseSig ?? current?.baseSig ?? null,
+        extraSig: source.extraSig ?? current?.extraSig ?? null,
+        hasBase: true,
+        hasExtra: nextHasExtra,
         checkedAt: Date.now(),
     }), { headers: { 'Content-Type': 'application/json' } }));
-    cleanupOldDictCaches(source.cacheName);
+    const keepNames = nextHasExtra
+        ? [source.cacheName]
+        : [source.cacheName, stagedDictionaryRelease?.cacheName, currentDictionarySource?.cacheName];
+    await cleanupOldDictCaches(keepNames);
     return true;
 }
 
-async function saveDictionarySource(source, baseData, extraData) {
+async function saveBaseDictionaryCache(source, baseData) {
     if (!('caches' in window)) return false;
-    validateDictionaryPair(baseData, extraData);
+    validateBaseData(baseData, source);
     try {
         const cache = await caches.open(source.cacheName);
-        await Promise.all(DICT_URLS.map(url => cache.put(url, source.responses.get(url).clone())));
-        return await saveDictionaryState(source);
+        const baseResp = source.responses?.get('base.json.gz');
+        if (baseResp) await cache.put('base.json.gz', baseResp.clone());
+        else if (!(await cache.match('base.json.gz'))) return false;
+        const existingExtra = await cache.match('extra.json.gz');
+        return await saveDictionaryState(source, { hasExtra: Boolean(existingExtra) });
+    } catch (error) {
+        console.warn('基礎字庫本地保存失敗:', error);
+        return false;
+    }
+}
+
+async function saveDictionarySource(source, baseData, extraData, precomputedExtraSig = null) {
+    if (!('caches' in window)) return false;
+    validateDictionaryPair(baseData, extraData, source, precomputedExtraSig);
+    try {
+        const cache = await caches.open(source.cacheName);
+        for (const url of DICT_URLS) {
+            const memResp = source.responses?.get(url);
+            if (memResp) await cache.put(url, memResp.clone());
+            else if (!(await cache.match(url))) return false;
+        }
+        return await saveDictionaryState(source, { hasExtra: true });
     } catch (error) {
         console.warn('字庫已載入，但本地保存失敗:', error);
         return false;
     }
+}
+
+async function downloadAndStageDictionary(release, onProgress = null) {
+    const next = createDictionarySource(release);
+    const prog = { base: [0, 0], extra: [0, 0], decoding: false };
+    const onProg = onProgress ? key => (loaded, total) => {
+        prog[key] = [loaded, total];
+        if (prog.decoding) return;
+        const tot = prog.base[1] && prog.extra[1] ? prog.base[1] + prog.extra[1] : 0;
+        onProgress(`下載新版字庫… ${formatProgress(prog.base[0] + prog.extra[0], tot)}`);
+    } : () => null;
+
+    const [baseRes, extraRes] = await Promise.all([
+        loadGzJson('base.json.gz', next, onProg('base')),
+        loadGzJson('extra.json.gz', next, onProg('extra'), {
+            inWorker: true,
+            onDecodeStart: onProgress ? () => { prog.decoding = true; onProgress('正在解析並驗證新版字庫…'); } : null,
+        }),
+    ]);
+    validateBaseData(baseRes.data, next);
+    if (onProgress) onProgress('正在保存新版字庫至本地緩存…');
+    if (!(await saveDictionarySource(next, baseRes.data, extraRes.data, extraRes.extraSig))) {
+        throw new Error('字庫已下載，但寫入本地緩存失敗（儲存空間不足或已有更新版本）');
+    }
+    stagedDictionaryRelease = toDictionaryMeta({ ...next, hasBase: true, hasExtra: true }, Date.now());
+    return stagedDictionaryRelease;
 }
 
 function scheduleDictionaryCacheRefresh(source) {
@@ -695,13 +1000,231 @@ function scheduleDictionaryCacheRefresh(source) {
 
 async function checkDictionaryCacheRefresh(source) {
     const release = await fetchDictionaryVersion();
-    if (source.version === release.version) {
+    if (isSameDictionaryRelease(source, release)) {
         await saveDictionaryState(source);
+        if (currentDictionarySource?.cacheName === source.cacheName) {
+            currentDictionarySource.checkedAt = Date.now();
+        }
         return;
     }
-    const next = createDictionarySource(release);
-    const [baseRes, extraRes] = await Promise.all(DICT_URLS.map(url => loadGzJson(url, next)));
-    if (await saveDictionarySource(next, baseRes.data, extraRes.data)) showUpdateNotification();
+    await downloadAndStageDictionary(release);
+    showUpdateNotification('dict');
+}
+
+function formatUpdateError(error) {
+    if (!error) return '未知錯誤';
+    if (error.name === 'AbortError') return '請求超時，請檢查網絡連接';
+    if (error instanceof TypeError) return '網絡連接失敗，請確認已連網後重試';
+    return error.message || String(error);
+}
+
+function sendSwMessage(worker, payload, timeoutMs = 15000) {
+    if (!worker) return Promise.reject(new Error('Service Worker尚未就緒'));
+    return new Promise((resolve, reject) => {
+        const channel = new MessageChannel();
+        const timer = setTimeout(() => {
+            channel.port1.onmessage = null;
+            reject(new Error('頁面緩存服務回應超時'));
+        }, timeoutMs);
+        channel.port1.onmessage = event => {
+            clearTimeout(timer);
+            resolve(event.data);
+        };
+        try {
+            worker.postMessage(payload, [channel.port2]);
+        } catch (err) {
+            clearTimeout(timer);
+            reject(err);
+        }
+    });
+}
+
+function waitForSwActivation(worker, timeoutMs = 20000) {
+    if (!worker) return Promise.resolve(false);
+    if (worker.state === 'activated') return Promise.resolve(true);
+    if (worker.state === 'redundant') return Promise.reject(new Error('新版頁面安裝失敗，請檢查網絡連線'));
+
+    return new Promise((resolve, reject) => {
+        const cleanup = () => {
+            clearTimeout(timer);
+            worker.removeEventListener('statechange', onStateChange);
+        };
+        const timer = setTimeout(() => {
+            cleanup();
+            reject(new Error('新版頁面安裝超時，請檢查網絡連線'));
+        }, timeoutMs);
+        const onStateChange = () => {
+            if (worker.state === 'installed') {
+                sendSwMessage(worker, { type: 'SKIP_WAITING' }, 1500).catch(() => {});
+            } else if (worker.state === 'activated') {
+                cleanup();
+                resolve(true);
+            } else if (worker.state === 'redundant') {
+                cleanup();
+                reject(new Error('新版頁面安裝失敗，請檢查網絡連線'));
+            }
+        };
+        worker.addEventListener('statechange', onStateChange);
+        if (worker.state === 'installed') onStateChange();
+    });
+}
+
+async function pullShellUpdate(onProgress = () => {}) {
+    if (navigator.onLine === false) throw new Error('目前處於離線狀態，無法獲取頁面更新');
+    const markPageUpdated = message => {
+        showUpdateNotification('page', { forceShow: true });
+        return { updated: true, message };
+    };
+    const fetchShellFallback = async (progressMsg, message) => {
+        onProgress(progressMsg);
+        await Promise.all(SHELL_FALLBACK_URLS.map(async url => {
+            const resp = await fetchWithTimeout(url, { cache: 'reload' }, DICT_STALL_TIMEOUT);
+            if (!resp.ok) throw new Error(`拉取${url}失敗：${resp.status}`);
+            await resp.arrayBuffer();
+        }));
+        return { updated: false, fallbackReload: true, message };
+    };
+
+    if (IS_LOCALHOST || !('serviceWorker' in navigator)) {
+        return fetchShellFallback(
+            '正在重新請求頁面資源…',
+            IS_LOCALHOST ? '本機模式未啟用離線緩存，已重新拉取頁面資源' : '瀏覽器未啟用離線緩存，已重新拉取頁面資源'
+        );
+    }
+
+    onProgress('正在檢查頁面更新…');
+    let reg = swRegistration || await navigator.serviceWorker.getRegistration('./');
+    if (!reg) {
+        reg = await navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' });
+        swRegistration = reg;
+    }
+
+    const prevActive = reg.active;
+    let discoveredWorker = null;
+    const onUpdateFound = () => { discoveredWorker = reg.installing; };
+    reg.addEventListener('updatefound', onUpdateFound);
+    try {
+        await reg.update();
+    } finally {
+        reg.removeEventListener('updatefound', onUpdateFound);
+    }
+
+    const incoming = discoveredWorker || reg.installing || reg.waiting ||
+        (reg.active && prevActive && reg.active !== prevActive ? reg.active : null);
+
+    if (incoming) {
+        onProgress('發現新版頁面，正在下載…');
+        await waitForSwActivation(incoming);
+        if (!prevActive) return { updated: false, message: '頁面離線緩存已就緒，目前為最新版本' };
+        return markPageUpdated('頁面已更新，重新載入即可使用');
+    }
+
+    const activeWorker = reg.active || navigator.serviceWorker.controller;
+    if (activeWorker && await sendSwMessage(activeWorker, { type: 'GET_APP_INFO' }, 1500).then(r => Boolean(r?.ok), () => false)) {
+        onProgress('正在校驗並拉取頁面資源…');
+        const res = await sendSwMessage(activeWorker, { type: 'REFRESH_SHELL' }, 25000);
+        if (!res?.ok) throw new Error(res?.error || '頁面緩存更新失敗');
+        if (res.changed || pendingUpdateKinds.has('page')) {
+            return markPageUpdated('頁面已拉取最新版本，重新載入即可使用');
+        }
+        return { updated: false, message: '頁面已是最新' };
+    }
+
+    return fetchShellFallback('正在重新拉取頁面核心資源…', '已重新拉取頁面資源，重新載入即可生效');
+}
+
+async function pullDictionaryUpdate(onProgress = () => {}) {
+    if (navigator.onLine === false) throw new Error('目前處於離線狀態，無法拉取字庫更新');
+    if (dictionaryLoading) throw new Error('字庫正在初始化加載中，請稍候再試');
+
+    if (!dictionaryReady) {
+        onProgress('正在重新加載基礎字庫…');
+        await initDictionary();
+        if (!dictionaryReady) throw new Error('基礎字庫加載失敗，請檢查網絡後重試');
+    }
+
+    const notifyStaged = (message = `新版字庫（${formatReleaseShort(stagedDictionaryRelease)}）已下載至本地，重新載入即可使用`) => {
+        showUpdateNotification('dict', { forceShow: true });
+        return { updated: true, message };
+    };
+
+    if (dictionaryRefreshPromise) {
+        onProgress('正在等待背景字庫檢查完成…');
+        await dictionaryRefreshPromise;
+        if (stagedDictionaryRelease) return notifyStaged();
+    }
+
+    const run = async () => {
+        onProgress('正在檢查字庫版本…');
+        const release = await fetchDictionaryVersion({ bypassCache: true });
+        const baseline = stagedDictionaryRelease || currentDictionarySource;
+
+        if (isSameDictionaryRelease(baseline, release)) {
+            if (!extraLoaded && !stagedDictionaryRelease) {
+                onProgress('正在補齊擴展釋義數據…');
+                await ensureExtraLoaded({ forceRetry: true, silent: true });
+                if (!extraLoaded) throw new Error('擴展釋義數據加載失敗，請檢查網絡後重試');
+                return { updated: false, message: `擴展釋義已加載完成（${formatReleaseShort(release)}）` };
+            }
+            if (currentDictionarySource && 'caches' in window && !stagedDictionaryRelease) {
+                await saveDictionaryState(currentDictionarySource);
+                currentDictionarySource.checkedAt = Date.now();
+            }
+            if (stagedDictionaryRelease) return notifyStaged();
+            return { updated: false, message: `字庫已是最新（${formatReleaseShort(release)}）` };
+        }
+
+        if (!('caches' in window)) {
+            return notifyStaged(`偵測到新版字庫（${formatReleaseShort(release)}），重新載入即可取得`);
+        }
+
+        onProgress(`發現新版字庫（${formatReleaseShort(release)}），正在下載…`);
+        const staged = await downloadAndStageDictionary(release, onProgress);
+        return notifyStaged(`字庫已更新至${formatReleaseShort(staged)}，重新載入即可使用`);
+    };
+
+    const promise = run();
+    dictionaryRefreshPromise = promise.catch(() => {});
+    try {
+        return await promise;
+    } finally {
+        dictionaryRefreshPromise = null;
+    }
+}
+
+async function checkForUpdates() {
+    if (manualUpdateBusy) return;
+    manualUpdateBusy = true;
+    syncUpdateButton();
+
+    const progress = msg => showFloatingNotice(msg, { duration: 0 });
+    const tryRun = fn => fn().then(res => ({ res }), err => ({ err }));
+
+    try {
+        const { res: shellRes, err: shellErr } = await tryRun(() => pullShellUpdate(msg => progress(`頁面：${msg}`)));
+        const { res: dictRes, err: dictErr } = await tryRun(() => pullDictionaryUpdate(msg => progress(`字庫：${msg}`)));
+
+        const hasUpdated = Boolean(shellRes?.updated || dictRes?.updated);
+        const hasError = Boolean(shellErr || dictErr);
+        let msg;
+        if (shellErr && dictErr) {
+            msg = `檢查失敗：頁面（${formatUpdateError(shellErr)}）；字庫（${formatUpdateError(dictErr)}）`;
+        } else if (shellErr) {
+            msg = `頁面拉取失敗（${formatUpdateError(shellErr)}）；${dictRes.message}`;
+        } else if (dictErr) {
+            msg = `${shellRes.message}；字庫拉取失敗（${formatUpdateError(dictErr)}）`;
+        } else if (shellRes.updated && dictRes.updated) {
+            msg = '頁面與字庫均已更新，請重新載入以套用';
+        } else if (shellRes.updated || dictRes.updated || shellRes.fallbackReload) {
+            msg = `${shellRes.message}；${dictRes.message}`;
+        } else {
+            msg = `頁面與字庫均爲最新（字庫 ${formatReleaseShort(currentDictionarySource)}）`;
+        }
+        showFloatingNotice(msg, { isError: hasError && !hasUpdated, duration: hasError ? 4500 : 3200 });
+    } finally {
+        manualUpdateBusy = false;
+        syncUpdateButton();
+    }
 }
 
 function requestDictionaryPersistence() {
@@ -795,51 +1318,305 @@ function safeFileName(value, fallback = 'result-card') {
     return cleaned || fallback;
 }
 
+function isExportIncludedNode(node) {
+    return !(node instanceof Element) || (
+        !node.hidden &&
+        !EXPORT_EXCLUDED_CLASSES.some(cls => node.classList.contains(cls))
+    );
+}
+
+function collectExportCodePoints(root) {
+    const cps = new Set();
+    const walk = node => {
+        if (!node) return;
+        if (node.nodeType === Node.TEXT_NODE) {
+            const text = node.nodeValue || '';
+            for (const ch of text) {
+                const cp = ch.codePointAt(0);
+                if (cp > 0x20) cps.add(cp);
+            }
+            return;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE || !isExportIncludedNode(node)) return;
+        for (let child = node.firstChild; child; child = child.nextSibling) walk(child);
+    };
+    walk(root);
+    return Uint32Array.from(cps).sort();
+}
+
+function parseUnicodeRangeList(rangeStr) {
+    if (!rangeStr || !rangeStr.trim()) return [[0, 0x10ffff]];
+    const ranges = [];
+    for (const part of rangeStr.split(',')) {
+        const tok = part.trim().replace(/^u\+/i, '');
+        if (!tok) continue;
+        if (tok.includes('?')) {
+            const lo = parseInt(tok.replace(/\?/g, '0'), 16);
+            const hi = parseInt(tok.replace(/\?/g, 'f'), 16);
+            if (Number.isFinite(lo) && Number.isFinite(hi) && lo <= hi) ranges.push([lo, hi]);
+        } else if (tok.includes('-')) {
+            const [a, b] = tok.split('-');
+            const lo = parseInt(a, 16);
+            const hi = parseInt(b, 16);
+            if (Number.isFinite(lo) && Number.isFinite(hi) && lo <= hi) ranges.push([lo, hi]);
+        } else {
+            const cp = parseInt(tok, 16);
+            if (Number.isFinite(cp)) ranges.push([cp, cp]);
+        }
+    }
+    return ranges.length ? ranges : [[0, 0x10ffff]];
+}
+
+function sortedCpsIntersectRanges(sortedCps, ranges) {
+    if (!sortedCps.length) return false;
+    for (let i = 0; i < ranges.length; i++) {
+        const [lo, hi] = ranges[i];
+        let l = 0;
+        let r = sortedCps.length;
+        while (l < r) {
+            const mid = (l + r) >>> 1;
+            if (sortedCps[mid] < lo) l = mid + 1;
+            else r = mid;
+        }
+        if (l < sortedCps.length && sortedCps[l] <= hi) return true;
+    }
+    return false;
+}
+
+function parseFontFaceRulesFromSheet(sheet) {
+    if (parsedSheetFontRules.has(sheet)) return parsedSheetFontRules.get(sheet);
+    let cssRules;
+    try {
+        cssRules = sheet.cssRules;
+    } catch (_e) {
+        return null;
+    }
+    if (!cssRules) return null;
+
+    const baseHref = sheet.href || document.baseURI;
+    const urlRe = /url\(\s*(['"]?)([^'")]+)\1\s*\)/g;
+    const parsed = [];
+    for (let i = 0; i < cssRules.length; i++) {
+        const rule = cssRules[i];
+        if (rule.type !== CSSRule.FONT_FACE_RULE) continue;
+        const srcProp = rule.style.getPropertyValue('src') || '';
+        urlRe.lastIndex = 0;
+        let chosenRaw = null;
+        let match;
+        while ((match = urlRe.exec(srcProp)) !== null) {
+            if (!chosenRaw || /\.woff2(?:$|\?)/i.test(match[2])) chosenRaw = match[2];
+        }
+        if (!chosenRaw) continue;
+        let resolvedUrl;
+        try {
+            resolvedUrl = new URL(chosenRaw, baseHref).href;
+        } catch (_e) {
+            continue;
+        }
+        parsed.push({
+            cssText: rule.cssText,
+            rawUrl: chosenRaw,
+            resolvedUrl,
+            ranges: parseUnicodeRangeList(rule.style.getPropertyValue('unicode-range')),
+        });
+    }
+    parsedSheetFontRules.set(sheet, parsed);
+    return parsed;
+}
+
+function raceWithSignalAndTimeout(promise, timeoutMs, signal, timeoutMessage) {
+    if (signal?.aborted) return Promise.reject(createAbortError(signal.reason));
+    return new Promise((resolve, reject) => {
+        const onAbort = () => {
+            cleanup();
+            reject(createAbortError(signal.reason));
+        };
+        const timer = timeoutMs > 0 ? window.setTimeout(() => {
+            cleanup();
+            const err = new Error(timeoutMessage || '操作超時');
+            err.code = 'EXPORT_TIMEOUT';
+            reject(err);
+        }, timeoutMs) : null;
+        const cleanup = () => {
+            if (timer != null) window.clearTimeout(timer);
+            signal?.removeEventListener('abort', onAbort);
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        promise.then(
+            val => { cleanup(); resolve(val); },
+            err => { cleanup(); reject(err); }
+        );
+    });
+}
+
+function createAbortError(reason) {
+    const err = new Error(reason === 'USER_CANCEL' ? '已取消導出' : '導出已中止');
+    err.name = 'AbortError';
+    err.reason = reason;
+    return err;
+}
+
+function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => (typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('字體編碼失敗')));
+        reader.onerror = () => reject(reader.error || new Error('字體讀取失敗'));
+        reader.readAsDataURL(blob);
+    });
+}
+
+async function fetchFontSliceDataUrl(url, signal, deadlineTs) {
+    if (fontSliceDataCache.has(url)) return fontSliceDataCache.get(url);
+    if (url.startsWith('data:')) return url;
+
+    const candidates = [url];
+    if (url.startsWith('https://cdn.jsdelivr.net/npm/')) {
+        candidates.push(url.replace('https://cdn.jsdelivr.net/npm/', 'https://unpkg.com/'));
+    }
+
+    let lastErr = null;
+    for (const targetUrl of candidates) {
+        if (signal?.aborted) throw createAbortError(signal.reason);
+        const remaining = deadlineTs - Date.now();
+        if (remaining <= 150) break;
+        const controller = new AbortController();
+        const onParentAbort = () => controller.abort(signal.reason);
+        signal?.addEventListener('abort', onParentAbort, { once: true });
+        const timer = window.setTimeout(() => controller.abort('SLICE_TIMEOUT'), Math.min(EXPORT_SLICE_TIMEOUT, remaining));
+        try {
+            const resp = await fetch(targetUrl, { signal: controller.signal, credentials: 'omit' });
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const blob = await resp.blob();
+            const typedBlob = blob.type ? blob : new Blob([blob], { type: 'font/woff2' });
+            const dataUrl = await blobToDataUrl(typedBlob);
+            fontSliceDataCache.set(url, dataUrl);
+            return dataUrl;
+        } catch (err) {
+            lastErr = err;
+            if (signal?.aborted) throw createAbortError(signal.reason);
+        } finally {
+            window.clearTimeout(timer);
+            signal?.removeEventListener('abort', onParentAbort);
+        }
+    }
+    throw lastErr || new Error('字體分片加載超時');
+}
+
+async function buildSubsetFontEmbedCSS(card, signal) {
+    const sortedCps = collectExportCodePoints(card);
+    if (!sortedCps.length) return { css: '', degraded: false };
+
+    const allRules = [];
+    for (const sheet of Array.from(document.styleSheets || [])) {
+        const rules = parseFontFaceRulesFromSheet(sheet);
+        if (rules?.length) allRules.push(...rules);
+    }
+
+    const hasRemoteWebfontLink = Boolean(document.querySelector('link[href*="webfonts-shanggu"]'));
+    if (!allRules.length) {
+        return { css: '', degraded: hasRemoteWebfontLink };
+    }
+
+    const matched = allRules.filter(rule => sortedCpsIntersectRanges(sortedCps, rule.ranges));
+    if (!matched.length) return { css: '', degraded: false };
+
+    const deadlineTs = Date.now() + EXPORT_FONT_STAGE_TIMEOUT;
+    const results = new Array(matched.length).fill('');
+    let degraded = false;
+    let cursor = 0;
+
+    const worker = async () => {
+        while (cursor < matched.length) {
+            if (signal?.aborted) throw createAbortError(signal.reason);
+            const idx = cursor++;
+            const rule = matched[idx];
+            try {
+                const dataUrl = await fetchFontSliceDataUrl(rule.resolvedUrl, signal, deadlineTs);
+                const escapedRaw = rule.rawUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const escapedFull = rule.resolvedUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const replaceRe = new RegExp(`url\\(\\s*(['"]?)(?:${escapedRaw}|${escapedFull})\\1\\s*\\)`, 'g');
+                results[idx] = rule.cssText.replace(replaceRe, `url("${dataUrl}")`);
+            } catch (err) {
+                if (signal?.aborted) throw err;
+                degraded = true;
+            }
+        }
+    };
+
+    const workers = Array.from({ length: Math.min(EXPORT_SLICE_CONCURRENCY, matched.length) }, () => worker());
+    await Promise.all(workers);
+
+    return {
+        css: results.filter(Boolean).join('\n'),
+        degraded,
+    };
+}
+
 async function exportCard(card, triggerBtn = null) {
     const btn = triggerBtn || card?.querySelector('.export-btn');
-    if (!card || !btn || btn.disabled) return;
+    if (!card || !btn) return;
 
-    const originalText = btn.textContent;
+    if (btn._exportController) {
+        btn._exportController.abort('USER_CANCEL');
+        return;
+    }
+    if (btn.disabled) return;
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    btn._exportController = controller;
+
+    if (!('origExportText' in btn.dataset)) btn.dataset.origExportText = btn.textContent;
+    if (!('origExportTitle' in btn.dataset)) btn.dataset.origExportTitle = btn.title || '';
+    if (btn._exportRestoreTimer) {
+        window.clearTimeout(btn._exportRestoreTimer);
+        btn._exportRestoreTimer = null;
+    }
+
+    const originalText = btn.dataset.origExportText;
     const scrollBody = card.querySelector('.batch-passage-body');
     const prevScrollTop = scrollBody ? scrollBody.scrollTop : 0;
-    btn.disabled = true;
-    btn.textContent = '準備中…';
+    btn.classList.add('is-busy');
+    btn.title = '點擊取消導出';
+    btn.textContent = '準備中 (取消)';
 
+    let finalLabel = '導出失敗';
     try {
-        const htmlToImage = await loadImageExportLibrary();
+        const htmlToImage = await raceWithSignalAndTimeout(
+            loadImageExportLibrary(),
+            IMAGE_EXPORT_TIMEOUT,
+            signal,
+            '圖片導出組件加載超時'
+        );
         if (document.fonts?.ready) {
-            await Promise.race([
-                document.fonts.ready,
-                new Promise(resolve => window.setTimeout(resolve, EXPORT_FONT_WAIT_MS)),
-            ]);
+            await raceWithSignalAndTimeout(document.fonts.ready, EXPORT_FONT_WAIT_MS, signal, '').catch(err => {
+                if (err?.name === 'AbortError') throw err;
+            });
         }
-        btn.textContent = '導出中…';
+        if (signal.aborted) throw createAbortError(signal.reason);
 
-        let fontEmbedCSS;
-        if (typeof htmlToImage.getFontEmbedCSS === 'function') {
-            const cacheKey = card.classList.contains('batch-passage-card') ? 'batch' : 'card';
-            if (!cachedFontEmbedCSS.has(cacheKey)) {
-                cachedFontEmbedCSS.set(cacheKey, htmlToImage.getFontEmbedCSS(card, { cacheBust: false }).catch(() => {
-                    cachedFontEmbedCSS.delete(cacheKey);
-                    return undefined;
-                }));
-            }
-            fontEmbedCSS = await cachedFontEmbedCSS.get(cacheKey);
-        }
+        btn.textContent = '導出中 (取消)';
+        const { css: fontEmbedCSS, degraded } = await buildSubsetFontEmbedCSS(card, signal);
+        if (signal.aborted) throw createAbortError(signal.reason);
 
         const options = {
             pixelRatio: Math.min(2, window.devicePixelRatio || 1),
             backgroundColor: window.getComputedStyle(card).backgroundColor,
             cacheBust: false,
-            filter: node => !node.classList?.contains('copy-btn') &&
-                !node.classList?.contains('export-btn') &&
-                !node.classList?.contains('batch-passage-hint'),
-            style: { margin: '0', animation: 'none', transform: 'none', opacity: '1' }
+            fontEmbedCSS,
+            skipFonts: !fontEmbedCSS,
+            filter: isExportIncludedNode,
+            style: { margin: '0', animation: 'none', transform: 'none', opacity: '1' },
         };
-        if (fontEmbedCSS) options.fontEmbedCSS = fontEmbedCSS;
 
         card.classList.add('is-exporting');
-        const dataUrl = await htmlToImage.toPng(card, options);
+        const dataUrl = await raceWithSignalAndTimeout(
+            htmlToImage.toPng(card, options),
+            IMAGE_EXPORT_TIMEOUT,
+            signal,
+            '圖片渲染超時'
+        );
+        if (signal.aborted) throw createAbortError(signal.reason);
 
         const zi = safeFileName(card.dataset.char, 'result-card');
         const phonetic = safeFileName(card.dataset.phonetic, '');
@@ -849,17 +1626,32 @@ async function exportCard(card, triggerBtn = null) {
         document.body.appendChild(link);
         link.click();
         link.remove();
-        btn.textContent = '已儲存';
+
+        finalLabel = '已儲存';
+        if (degraded) {
+            showFloatingNotice('部分網絡字體加載超時，已使用系統字體降級導出', { duration: 3200 });
+        }
     } catch (error) {
-        console.error('圖片導出失敗:', error);
-        btn.textContent = '導出失敗';
+        if (error?.name === 'AbortError' && error.reason === 'USER_CANCEL') {
+            finalLabel = '已取消';
+        } else {
+            console.error('圖片導出失敗:', error);
+            finalLabel = '導出失敗';
+            if (error?.message) showFloatingNotice(`導出失敗：${error.message}`, { isError: true, duration: 3500 });
+        }
     } finally {
+        btn._exportController = null;
+        btn.classList.remove('is-busy');
+        btn.title = btn.dataset.origExportTitle || '';
         card.classList.remove('is-exporting');
         if (scrollBody) scrollBody.scrollTop = prevScrollTop;
-        window.setTimeout(() => {
+        btn.textContent = finalLabel;
+        btn.disabled = true;
+        btn._exportRestoreTimer = window.setTimeout(() => {
             btn.textContent = originalText;
             btn.disabled = false;
-        }, 1600);
+            btn._exportRestoreTimer = null;
+        }, finalLabel === '已取消' ? 900 : 1500);
     }
 }
 
@@ -877,7 +1669,6 @@ function getSearchInputValue() {
 
 function setSearchInputValue(val, { all = false } = {}) {
     const str = String(val ?? '');
-    // 值相同時不重新賦值，以免清掉瀏覽器的撤銷記錄。
     const assign = el => { if (el && el.value !== str) el.value = str; };
     if (all) {
         assign($('searchInput'));
@@ -888,7 +1679,6 @@ function setSearchInputValue(val, { all = false } = {}) {
     syncClearButton();
 }
 
-// 以編輯操作清空輸入框，保留撤銷記錄，誤清後可用 Ctrl+Z 恢復。
 function clearInputUndoable(el) {
     if (!el?.value) return;
     el.focus();
@@ -928,12 +1718,18 @@ function setLoadProgress(percent = null) {
 function syncBatchCharCount() {
     const meta = $('batchInputMeta');
     const countEl = $('batchCharCount');
+    const notice = $('batchLimitNotice');
     const isBatch = getSelectedMode() === 'batch';
     if (meta) meta.hidden = !isBatch;
+    if (notice) notice.hidden = true;
     if (!isBatch || !countEl) return;
     const len = Array.from($('batchInput')?.value || '').length;
     countEl.textContent = `${len} / ${BATCH_MAX_LENGTH} 字`;
     countEl.classList.toggle('is-over-limit', len > BATCH_MAX_LENGTH);
+    if (notice && len > BATCH_MAX_LENGTH) {
+        notice.textContent = `超出字數限制，超出部分不會標音或導出`;
+        notice.hidden = false;
+    }
 }
 
 function syncClearButton() {
@@ -941,7 +1737,7 @@ function syncClearButton() {
     const clearBtn = $('clearSearchBtn');
     if (clearBtn) {
         clearBtn.hidden = !hasText;
-        clearBtn.title = getSelectedMode() === 'batch' ? '清空輸入（可用 Ctrl+Z 恢復）' : '清空輸入 (Esc)';
+        clearBtn.title = getSelectedMode() === 'batch' ? '清空輸入（可用Ctrl+Z恢復）' : '清空輸入(Esc)';
     }
     const sampleBtn = $('fillSampleBtn');
     if (sampleBtn) {
@@ -971,19 +1767,13 @@ function triggerUserSearch() {
         }
         return;
     }
+    if (extraLoadFailed && !extraLoaded) extraLoadFailed = false;
     pendingUserSearch = false;
     searchDict(true, { recordHistory: true });
 }
 
-function getActiveFilterCount() {
-    let count = 0;
-    for (const set of Object.values(activeFilters)) count += set.size;
-    return count;
-}
-
-function hasActiveFilters() {
-    return getActiveFilterCount() > 0;
-}
+const getActiveFilterCount = () => Object.values(activeFilters).reduce((n, s) => n + s.size, 0);
+const hasActiveFilters = () => getActiveFilterCount() > 0;
 
 function clearAllFilters(rerender = true, closePanel = false) {
     for (const set of Object.values(activeFilters)) set.clear();
@@ -1012,11 +1802,13 @@ function itemMatchesPhonologyFilters(item) {
     return true;
 }
 
-function syncFilterToggleButton() {
+function renderPhonologyFilterPanel() {
+    const panel = $('phonologyFilterPanel');
+    if (!panel) return;
+    const hideFilter = getSelectedMode() === 'batch' || activePageView === 'syllable';
+    const count = getActiveFilterCount();
     const btn = $('filterToggleBtn');
     const badge = $('filterCountBadge');
-    const count = getActiveFilterCount();
-    const hideFilter = getSelectedMode() === 'batch' || activePageView === 'syllable';
     if (btn) {
         btn.hidden = hideFilter;
         btn.classList.toggle('is-active', filterPanelOpen || count > 0);
@@ -1026,14 +1818,8 @@ function syncFilterToggleButton() {
         badge.textContent = String(count);
         badge.hidden = count === 0;
     }
-}
 
-function renderPhonologyFilterPanel() {
-    const panel = $('phonologyFilterPanel');
-    if (!panel) return;
-    const hideFilter = getSelectedMode() === 'batch' || activePageView === 'syllable';
     panel.hidden = hideFilter || !filterPanelOpen;
-    syncFilterToggleButton();
     if (hideFilter || !filterPanelOpen) return;
 
     if (!panel.firstElementChild) {
@@ -1041,7 +1827,7 @@ function renderPhonologyFilterPanel() {
             <div class="filter-group-row">
                 <span class="filter-group-label">${escapeHtml(group.label)}</span>
                 <div class="filter-pills-wrap">${group.options.map(opt =>
-                    `<button type="button" class="filter-pill" data-filter-dim="${escapeHtml(group.dim)}" data-filter-val="${escapeHtml(opt.value)}"${opt.tip ? ` title="${escapeHtml(opt.tip)}"` : ''}>${escapeHtml(opt.label)}</button>`
+                    `<button type="button" class="filter-pill${opt.sub ? ' has-sub' : ''}" data-filter-dim="${escapeHtml(group.dim)}" data-filter-val="${escapeHtml(opt.value)}"><span class="filter-pill-main">${escapeHtml(opt.label)}</span>${opt.sub ? `<span class="filter-pill-sub">${escapeHtml(opt.sub)}</span>` : ''}</button>`
                 ).join('')}</div>
             </div>`).join('');
 
@@ -1059,7 +1845,6 @@ function renderPhonologyFilterPanel() {
             <div class="filter-groups-body">${rowsHtml}</div>`;
     }
 
-    const count = getActiveFilterCount();
     panel.querySelectorAll('.filter-pill[data-filter-dim]').forEach(pill => {
         pill.classList.toggle('is-active', Boolean(activeFilters[pill.dataset.filterDim]?.has(pill.dataset.filterVal)));
     });
@@ -1077,7 +1862,7 @@ function toggleFilterPanel(forceState) {
 
 function syncNavButtons() {
     const isSyllable = activePageView === 'syllable';
-    const isWelcome = !isSyllable && !currentQuery && !hasActiveFilters();
+    const isWelcome = !isSyllable && !currentQuery && !_batchState && (!hasActiveFilters() || getSelectedMode() === 'batch');
     document.body.classList.toggle('is-syllable-view', isSyllable);
     for (const [id, active] of [['welcomeBtn', isWelcome], ['syllableTableBtn', isSyllable]]) {
         $(id)?.classList.toggle('is-active', active);
@@ -1092,18 +1877,31 @@ function resetPendingSearch() {
     if (!dictionaryReady && btn?.dataset.action === 'loading') btn.textContent = '加載中…';
 }
 
+function showWelcomeState({ updateUrl = true, replaceUrl = false } = {}) {
+    currentQuery = '';
+    currentResults = [];
+    _batchState = null;
+    clearRegexError();
+    if (updateUrl) updateSearchUrl({ replace: replaceUrl });
+    syncNavButtons();
+    renderWelcomePage(true);
+}
+
+function clearStaleSearchResults() {
+    if (activePageView !== 'dict') return;
+    const hadOutput = Boolean(currentQuery || _batchState || currentResults.length || !$('regexError')?.hidden);
+    if (!hadOutput) return;
+    if (!currentQuery && !_batchState && hasActiveFilters() && getSelectedMode() !== 'batch') return;
+    resetPendingSearch();
+    showWelcomeState({ replaceUrl: true });
+}
+
 function resetToWelcome(focusInput = false) {
     activePageView = 'dict';
     resetPendingSearch();
     setSearchInputValue('', { all: true });
-    currentQuery = '';
-    currentResults = [];
-    _batchState = null;
     clearAllFilters(false, true);
-    clearRegexError();
-    updateSearchUrl();
-    syncNavButtons();
-    renderWelcomePage(true);
+    showWelcomeState();
     if (focusInput) getActiveInput()?.focus();
 }
 
@@ -1119,13 +1917,28 @@ function clearSearchInputOnly(focusInput = true) {
     }
 }
 
+let savedDictScrollY = 0;
+
 function openSyllableTableView(updateUrl = true) {
+    if (activePageView === 'dict') savedDictScrollY = window.scrollY;
     activePageView = 'syllable';
     $('searchHistory')?.replaceChildren();
     clearRegexError();
     syncNavButtons();
     renderSyllableTable();
     if (updateUrl) updateSearchUrl();
+    window.scrollTo(0, 0);
+}
+
+function returnToDictionaryView() {
+    activePageView = 'dict';
+    if (currentQuery || hasActiveFilters()) {
+        searchDict(true, { keepPage: true, animate: false });
+        if (savedDictScrollY > 0) window.scrollTo(0, savedDictScrollY);
+    } else {
+        showWelcomeState();
+        getActiveInput()?.focus();
+    }
 }
 
 function setSearchMode(mode) {
@@ -1147,15 +1960,12 @@ function applySearch(query, mode, scrollTop = false, { clearFilters = false } = 
     if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function syncLayoutWidth(wide) {
-    document.body.classList.toggle('is-wide-view', Boolean(wide));
-}
-
 function syncSearchModeUI() {
     const searchInput = $('searchInput');
     const batchInput = $('batchInput');
     const mode = getSelectedMode();
     if (!searchInput) return;
+    const def = MODE_DEFAULTS[mode] || MODE_DEFAULTS.default;
 
     const isBatch = mode === 'batch';
     if (batchInput) {
@@ -1166,16 +1976,11 @@ function syncSearchModeUI() {
     document.querySelector('.search-container')?.classList.toggle('is-batch', isBatch);
 
     if (dictionaryReady) {
-        const def = MODE_DEFAULTS[mode] || MODE_DEFAULTS.default;
         if (!isBatch) searchInput.placeholder = def.placeholder;
         if (batchInput) batchInput.placeholder = MODE_DEFAULTS.batch.placeholder;
     }
     renderPhonologyFilterPanel();
     syncClearButton();
-}
-
-function revealInspector() {
-    document.querySelector('.inspector-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 function updateSyllableState(patch) {
@@ -1186,6 +1991,9 @@ function updateSyllableState(patch) {
 function selectSyllableCell(key, { scrollInspector = false } = {}) {
     const nextKey = syllableTableState.activeCellKey === key ? null : key;
     syllableTableState.activeCellKey = nextKey;
+    if (nextKey && !extraLoaded && !extraLoadFailed) {
+        ensureExtraLoaded({ silent: true });
+    }
 
     const resultsDiv = $('results');
     const slot = $('syllableInspectorSlot');
@@ -1196,7 +2004,9 @@ function selectSyllableCell(key, { scrollInspector = false } = {}) {
     } else {
         renderSyllableTable();
     }
-    if (scrollInspector && nextKey) revealInspector();
+    if (scrollInspector && nextKey) {
+        document.querySelector('.inspector-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
 }
 
 function renderOptionButtons(options, current, attr) {
@@ -1234,15 +2044,74 @@ function updateBatchPassageDom(state) {
     return true;
 }
 
+function ensureBatchOccVisible(occIdx) {
+    const charEl = document.querySelector(`.batch-passage-body .ruby-char[data-occ-idx="${occIdx}"]`);
+    const drawerPanel = $('batchInspectorSlot')?.querySelector('.inspector-panel');
+    if (!charEl || !drawerPanel) return;
+    const charRect = charEl.getBoundingClientRect();
+    const drawerTop = drawerPanel.getBoundingClientRect().top;
+    const overlap = charRect.bottom - (drawerTop - 16);
+    if (overlap <= 0) return;
+    const body = charEl.closest('.batch-passage-body');
+    if (body && body.scrollHeight > body.clientHeight) {
+        const availScroll = body.scrollHeight - body.clientHeight - body.scrollTop;
+        const bodyDelta = Math.min(overlap, Math.max(0, availScroll));
+        if (bodyDelta > 0) body.scrollBy({ top: bodyDelta, behavior: 'smooth' });
+        const remain = overlap - bodyDelta;
+        if (remain > 0) window.scrollBy({ top: remain, behavior: 'smooth' });
+    } else {
+        window.scrollBy({ top: overlap, behavior: 'smooth' });
+    }
+}
+
+function buildResizableBoxAttrs(key) {
+    const h = batchBoxHeights[key];
+    return Number.isFinite(h)
+        ? { cls: ' is-user-sized', style: ` style="height:${Math.round(h)}px"` }
+        : { cls: '', style: '' };
+}
+
+function renderResizeHandlesHtml(key, { bottomAnchored = false } = {}) {
+    const vDir = bottomAnchored ? 'n' : 's';
+    const cornerDir = bottomAnchored ? 'ne' : 'se';
+    return `<span class="box-resize-edge is-v is-${vDir}" data-resize-box="${key}" title="上下拖動調整高度（雙擊恢復默認）" aria-hidden="true"></span>` +
+        `<span class="box-resize-grip is-${cornerDir}" data-resize-box="${key}" title="上下拖動調整高度（雙擊恢復默認）" aria-hidden="true"></span>`;
+}
+
+function syncBatchInspectorPadding() {
+    const container = document.querySelector('.batch-container');
+    if (!container) return;
+    const panel = $('batchInspectorSlot')?.hidden ? null : $('batchInspectorSlot')?.querySelector('.inspector-panel');
+    if (panel) {
+        container.classList.add('has-inspector');
+        container.style.setProperty('--batch-insp-pad', `${Math.ceil(panel.getBoundingClientRect().height) + 24}px`);
+    } else {
+        container.classList.remove('has-inspector');
+        container.style.removeProperty('--batch-insp-pad');
+    }
+}
+
+function updateBatchInspectorSlot(slot, html, noAnim = false) {
+    if (!slot) return;
+    slot.hidden = !html;
+    setSlotHtml(slot, html, noAnim);
+    syncBatchInspectorPadding();
+}
+
 function toggleBatchOcc(occIdx) {
     if (!_batchState) return;
     const nextOcc = _batchState.activeOcc === occIdx ? null : occIdx;
     _batchState.activeOcc = nextOcc;
+    if (nextOcc != null && !extraLoaded && !extraLoadFailed) {
+        ensureExtraLoaded({ silent: true });
+    }
 
     const slot = $('batchInspectorSlot');
     if (slot && updateBatchPassageDom(_batchState)) {
-        setSlotHtml(slot, renderBatchInspector(_batchState), Boolean(slot.firstElementChild));
-        if (nextOcc != null) revealInspector();
+        const wasOpen = !slot.hidden && Boolean(slot.firstElementChild);
+        const html = renderBatchInspector(_batchState);
+        updateBatchInspectorSlot(slot, html, wasOpen);
+        if (nextOcc != null && html) ensureBatchOccVisible(nextOcc);
     } else {
         renderBatchResults(_batchState.text);
     }
@@ -1267,7 +2136,7 @@ function applyBatchReading(occIdx, rIdx, allChar = null) {
         }
         _batchState.rhymeAnalysis = rhymeAnalysis;
         setSlotHtml(rhymeSlot, renderBatchRhymeSummary(rhymeAnalysis), true);
-        setSlotHtml(inspSlot, renderBatchInspector(_batchState), true);
+        updateBatchInspectorSlot(inspSlot, renderBatchInspector(_batchState), true);
         updateBatchPassageDom(_batchState);
     } else {
         const prevScrollY = window.scrollY;
@@ -1328,6 +2197,7 @@ function copyBatchOutput(format, btn) {
 function handleResultsClick(event) {
     if (!(event.target instanceof Element)) return;
     const hit = sel => event.target.closest(sel);
+    if (hit('[data-return-to-search]')) return returnToDictionaryView();
 
     const copyBtn = hit('.copy-btn');
     if (copyBtn) return copyText(copyBtn.dataset.copyText || '', copyBtn);
@@ -1340,9 +2210,11 @@ function handleResultsClick(event) {
     }
 
     if (hit('[data-clear-all-filters]')) return clearAllFilters(true);
-    if (hit('[data-retry-extra]')) return initDictionary();
+    if (hit('[data-retry-extra]')) {
+        if (!dictionaryReady) return initDictionary();
+        return ensureExtraLoaded({ forceRetry: true, silent: false });
+    }
 
-    // Syllable Master Table interactions
     const sylVGroup = hit('[data-syl-vgroup]');
     if (sylVGroup) return updateSyllableState({ vGroup: sylVGroup.dataset.sylVgroup || 'all', activeCellKey: null });
     const sylMed = hit('[data-syl-med]');
@@ -1350,6 +2222,8 @@ function handleResultsClick(event) {
     const sylMode = hit('[data-syl-mode]');
     if (sylMode) return updateSyllableState({ displayMode: sylMode.dataset.sylMode === 'ipa' ? 'ipa' : 'char' });
     if (hit('[data-syl-empty]')) return updateSyllableState({ hideEmpty: !syllableTableState.hideEmpty });
+    const sylJump = hit('[data-syl-jump]');
+    if (sylJump) return jumpToSyllableGroup(sylJump.dataset.sylJump);
     const sylCell = hit('[data-syl-cell]');
     if (sylCell) return selectSyllableCell(sylCell.dataset.sylCell, { scrollInspector: true });
     if (hit('[data-close-syl-inspector]')) return selectSyllableCell(syllableTableState.activeCellKey);
@@ -1359,22 +2233,8 @@ function handleResultsClick(event) {
     const batchExportBtn = hit('[data-batch-export]');
     if (batchExportBtn) return exportCard(document.querySelector('.batch-passage-card'), batchExportBtn);
 
-    const resultViewBtn = hit('[data-result-view]');
-    if (resultViewBtn) {
-        const nextView = resultViewBtn.dataset.resultView === 'table' ? 'table' : 'card';
-        if (nextView !== resultView) {
-            resultView = nextView;
-            writeStorage(VIEW_STORAGE_KEY, resultView);
-            renderPaginatedResults(false, false, { animate: false });
-            document.querySelector(`[data-result-view="${resultView}"]`)?.focus({ preventScroll: true });
-        }
-        return;
-    }
-
-    const compactExpandBtn = hit('[data-compact-expand]');
-    if (compactExpandBtn) return toggleCompactDetail(compactExpandBtn.closest('[data-compact-toggle]'));
-    const compactRow = hit('[data-compact-toggle]');
-    if (compactRow && !hit('button, a')) return toggleCompactDetail(compactRow);
+    const pageBtn = hit('.pagination-pages button[data-page]');
+    if (pageBtn && !pageBtn.disabled) return goToPage(pageBtn.dataset.page);
 
     if (!_batchState) return;
 
@@ -1429,18 +2289,6 @@ function handleResultsClick(event) {
     if (batchCopyBtn) copyBatchOutput(batchCopyBtn.dataset.batchCopy, batchCopyBtn);
 }
 
-function toggleCompactDetail(rowEl) {
-    if (!rowEl) return;
-    const idx = rowEl.dataset.compactToggle;
-    const detailRow = rowEl.parentElement?.querySelector(`[data-compact-detail="${idx}"]`);
-    if (!detailRow) return;
-    const expanding = detailRow.hidden;
-    detailRow.hidden = !expanding;
-    rowEl.classList.toggle('is-expanded', expanding);
-    const btn = rowEl.querySelector('.compact-expand-btn');
-    if (btn) btn.textContent = expanding ? '收起 ▴' : '展開 ▾';
-}
-
 function updateDataUpdatedAt(timestamps) {
     const element = $('dataUpdatedAt');
     if (!element) return;
@@ -1458,69 +2306,338 @@ function renderWelcomePage(withHistory = false) {
     const template = $('welcomeTemplate');
     if (!resultsDiv || !template) return;
 
-    syncLayoutWidth(false);
     resultsDiv.replaceChildren(template.content.cloneNode(true));
     if (withHistory) renderSearchHistory();
 }
 
+function scheduleIdleTask(fn, timeout = 800) {
+    if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => fn(), { timeout });
+    } else {
+        window.setTimeout(fn, 60);
+    }
+}
+
+function activeViewNeedsExtra() {
+    if (!dictionaryReady || extraLoaded) return false;
+    if (activePageView === 'syllable') return Boolean(syllableTableState.activeCellKey);
+    if (currentMode === 'batch') return Boolean(_batchState && _batchState.activeOcc != null);
+    if (activeFilters.att.size > 0) return true;
+    if (currentMode === 'meaning' && Boolean(currentQuery)) return true;
+    if (currentMode === 'exact' && Boolean(currentQuery)) return true;
+    return Boolean((currentQuery || hasActiveFilters()) && currentResults.length > 0);
+}
+
+function refreshViewAfterExtraStateChange() {
+    if (activePageView === 'syllable') {
+        const slot = $('syllableInspectorSlot');
+        if (slot && syllableTableState.activeCellKey) {
+            const { cells } = buildSyllableGrid();
+            slot.innerHTML = renderSyllableInspector(cells.get(syllableTableState.activeCellKey) || null);
+        }
+        return;
+    }
+    if (currentMode === 'batch' && _batchState) {
+        const rhymeSlot = $('batchRhymeSlot');
+        const inspSlot = $('batchInspectorSlot');
+        if (rhymeSlot && inspSlot && document.querySelector('.batch-passage-body')) {
+            const rhymeAnalysis = analyzeBatchRhymes(_batchState);
+            _batchState.rhymeAnalysis = rhymeAnalysis;
+            setSlotHtml(rhymeSlot, renderBatchRhymeSummary(rhymeAnalysis), true);
+            if (_batchState.activeOcc != null) {
+                updateBatchInspectorSlot(inspSlot, renderBatchInspector(_batchState), true);
+            }
+        } else {
+            renderBatchResults(_batchState.text);
+        }
+        return;
+    }
+    if ((currentQuery || hasActiveFilters()) &&
+        getSearchInputValue().trim() === currentQuery &&
+        getSelectedMode() === currentMode) {
+        const prevScrollY = window.scrollY;
+        searchDict(false, { animate: false, keepPage: true });
+        if (prevScrollY > 0) window.scrollTo(0, prevScrollY);
+    }
+}
+
+async function reloadDictionaryPair(release, { silent = false } = {}) {
+    const next = createDictionarySource(release);
+    if (!silent) showFloatingNotice(`偵測到字庫版本更新（${formatReleaseShort(release)}），正在同步整包…`, { duration: 0 });
+    const prog = { base: [0, 0], extra: [0, 0], decoding: false };
+    const onProg = !silent ? key => (loaded, total) => {
+        prog[key] = [loaded, total];
+        if (prog.decoding) return;
+        const tot = prog.base[1] && prog.extra[1] ? prog.base[1] + prog.extra[1] : 0;
+        showFloatingNotice(`同步最新字庫… ${formatProgress(prog.base[0] + prog.extra[0], tot)}`, { duration: 0 });
+    } : () => null;
+
+    const [baseRes, extraRes] = await Promise.all([
+        loadGzJson('base.json.gz', next, onProg('base')),
+        loadGzJson('extra.json.gz', next, onProg('extra'), {
+            inWorker: true,
+            onDecodeStart: !silent ? () => { prog.decoding = true; showFloatingNotice('正在解析並校驗最新字庫…', { duration: 0 }); } : null,
+        }),
+    ]);
+    validateBaseData(baseRes.data, next);
+    validateDictionaryPair(baseRes.data, extraRes.data, next, extraRes.extraSig);
+
+    const merged = baseRes.data;
+    extraRes.data.forEach((ext, i) => { Object.assign(merged[i], ext); });
+    dictData = merged;
+    buildBaseIndexes();
+    extraLoaded = true;
+    extraLoadFailed = false;
+    updateDataUpdatedAt([baseRes.updatedAt, extraRes.updatedAt]);
+
+    const saved = await saveDictionarySource(next, merged, extraRes.data, extraRes.extraSig);
+    currentDictionarySource = toDictionaryMeta({ ...next, hasBase: true, hasExtra: true }, Date.now());
+    stagedDictionaryRelease = null;
+    if (pendingUpdateKinds.delete('dict')) {
+        syncUpdateButton();
+        if (!pendingUpdateKinds.size && $('updateBar')) $('updateBar').hidden = true;
+    }
+    next.responses.clear();
+    next.pendingFetches.clear();
+
+    if (activePageView === 'syllable') renderSyllableTable();
+    else if (currentMode === 'batch' && _batchState) renderBatchResults(_batchState.text);
+    else refreshViewAfterExtraStateChange();
+
+    if (saved) {
+        requestDictionaryPersistence();
+        if (!silent) showFloatingNotice('字庫已同步至最新版本！', { duration: 1600 });
+    } else if (!silent) {
+        showFloatingNotice('字庫已載入，但無法保存至本地緩存', { isError: true, duration: 4000 });
+    }
+    return true;
+}
+
+function ensureExtraLoaded({ forceRetry = false, silent = false } = {}) {
+    if (extraLoaded) return Promise.resolve(true);
+    if (!dictionaryReady || !currentDictionarySource) return Promise.resolve(false);
+    if (extraLoadPromise) return extraLoadPromise;
+    if (extraLoadFailed && !forceRetry) return Promise.resolve(false);
+
+    extraLoading = true;
+    extraLoadFailed = false;
+    const source = {
+        ...currentDictionarySource,
+        responses: new Map(),
+        pendingFetches: new Map(),
+    };
+
+    const run = async () => {
+        try {
+            if (stagedDictionaryRelease && !isSameDictionaryRelease(source, stagedDictionaryRelease)) {
+                return await reloadDictionaryPair(stagedDictionaryRelease, { silent });
+            }
+
+            let cachedExtraResp = null;
+            if ('caches' in window && source.cacheName) {
+                try {
+                    if (await caches.has(source.cacheName)) {
+                        const cache = await caches.open(source.cacheName);
+                        cachedExtraResp = await cache.match('extra.json.gz');
+                        if (cachedExtraResp) source.responses.set('extra.json.gz', cachedExtraResp);
+                    }
+                } catch (_e) {}
+            }
+
+            if (!cachedExtraResp) {
+                const latestCached = await readCachedDictionarySource();
+                if (latestCached?.hasExtra && !isSameDictionaryRelease(source, latestCached)) {
+                    latestCached.responses.clear();
+                    return await reloadDictionaryPair(latestCached, { silent });
+                }
+            }
+
+            const fromLocalCache = Boolean(cachedExtraResp);
+            const showToast = !silent || !fromLocalCache;
+
+            if (!fromLocalCache && (forceRetry || Date.now() - (source.networkVerifiedAt || 0) > 5000)) {
+                const latest = await fetchDictionaryVersion({ bypassCache: true }).catch(() => null);
+                if (latest) {
+                    if (!isSameDictionaryRelease(source, latest)) {
+                        return await reloadDictionaryPair(latest, { silent: false });
+                    }
+                    source.networkVerifiedAt = Date.now();
+                    if (currentDictionarySource?.cacheName === source.cacheName) {
+                        currentDictionarySource.networkVerifiedAt = source.networkVerifiedAt;
+                    }
+                }
+            }
+
+            const onExtraProgress = showToast
+                ? (loaded, total) => showFloatingNotice(`下載釋義與注釋… ${formatProgress(loaded, total)}`, { duration: 0 })
+                : null;
+            const extraOpts = {
+                inWorker: true,
+                onDecodeStart: showToast ? () => showFloatingNotice('正在解析釋義與注釋…', { duration: 0 }) : null,
+            };
+
+            if (showToast) {
+                showFloatingNotice(fromLocalCache ? '讀取本地釋義與注釋…' : '下載釋義與注釋…', { duration: 0 });
+            }
+
+            let extraResult;
+            let loadedFromCache = fromLocalCache;
+            try {
+                extraResult = await loadGzJson('extra.json.gz', source, onExtraProgress, extraOpts);
+                validateDictionaryPair(dictData, extraResult.data, source, extraResult.extraSig);
+            } catch (err) {
+                if (loadedFromCache) {
+                    console.warn('本地擴展字庫無效，重新拉取:', err);
+                    source.responses.delete('extra.json.gz');
+                    loadedFromCache = false;
+                    if ('caches' in window && source.cacheName) {
+                        await caches.open(source.cacheName).then(c => c.delete('extra.json.gz')).catch(() => {});
+                    }
+                    const latest = await fetchDictionaryVersion({ bypassCache: true }).catch(() => null);
+                    if (latest && !isSameDictionaryRelease(source, latest)) {
+                        return await reloadDictionaryPair(latest, { silent: false });
+                    }
+                    showFloatingNotice('重新下載釋義與注釋…', { duration: 0 });
+                    extraResult = await loadGzJson('extra.json.gz', source, (loaded, total) =>
+                        showFloatingNotice(`下載釋義與注釋… ${formatProgress(loaded, total)}`, { duration: 0 }), {
+                        inWorker: true,
+                        onDecodeStart: () => showFloatingNotice('正在解析釋義與注釋…', { duration: 0 }),
+                    });
+                    validateDictionaryPair(dictData, extraResult.data, source, extraResult.extraSig);
+                } else if (err?.code === 'DICT_MISMATCH') {
+                    const latest = await fetchDictionaryVersion({ bypassCache: true });
+                    return await reloadDictionaryPair(latest, { silent: false });
+                } else {
+                    throw err;
+                }
+            }
+
+            const { data: extraData, extraSig, updatedAt: extraUpdatedAt } = extraResult;
+            extraData.forEach((ext, i) => { Object.assign(dictData[i], ext); });
+            exactIndexes.m.clear();
+            dictData.forEach(item => addToIndex(exactIndexes.m, item.m, item));
+            extraLoaded = true;
+            extraLoadFailed = false;
+            updateDataUpdatedAt([Date.parse(source.updatedAt), extraUpdatedAt]);
+
+            const saved = loadedFromCache
+                ? true
+                : await saveDictionarySource(source, dictData, extraData, extraSig);
+            if (loadedFromCache) {
+                await cleanupOldDictCaches([stagedDictionaryRelease?.cacheName || source.cacheName]);
+            }
+            currentDictionarySource = toDictionaryMeta(
+                { ...source, hasBase: true, hasExtra: Boolean(saved || loadedFromCache) },
+                loadedFromCache ? source.checkedAt : Date.now()
+            );
+            source.responses.clear();
+            source.pendingFetches.clear();
+
+            refreshViewAfterExtraStateChange();
+
+            if (!loadedFromCache) {
+                if (!saved) {
+                    showFloatingNotice('釋義已載入，但無法保存至本地緩存', { isError: true, duration: 4000 });
+                } else {
+                    requestDictionaryPersistence();
+                    if (showToast) showFloatingNotice('釋義與注釋加載完成', { duration: 1200 });
+                }
+            } else if (showToast) {
+                showFloatingNotice(null, { duration: 400 });
+            }
+            return true;
+        } catch (error) {
+            console.error('擴充字典加載錯誤:', error);
+            extraLoadFailed = true;
+            showFloatingNotice('釋義加載失敗，基礎查音仍可正常使用', { isError: true, duration: 4200 });
+            refreshViewAfterExtraStateChange();
+            return false;
+        } finally {
+            extraLoading = false;
+            extraLoadPromise = null;
+        }
+    };
+
+    extraLoadPromise = run();
+    return extraLoadPromise;
+}
+
 async function initDictionary() {
     if (dictionaryLoading) return;
+    if (dictionaryReady) {
+        if (!extraLoaded) await ensureExtraLoaded({ forceRetry: true, silent: false });
+        return;
+    }
     dictionaryLoading = true;
     extraLoadFailed = false;
-    const input  = $('searchInput');
-    const btn    = $('searchBtn');
-    const status = $('extraStatus');
-    let source;
-    let baseUpdatedAt = null;
+    const input = $('searchInput');
+    const btn = $('searchBtn');
     const onBaseProgress = (loaded, total) => {
         input.placeholder = `下載基礎字庫… ${formatProgress(loaded, total)}`;
         setLoadProgress(total ? Math.round((loaded / total) * 100) : null);
     };
 
     try {
-        if (!dictionaryReady) {
-            btn.dataset.action = 'loading';
-            btn.disabled = false;
-            btn.textContent = pendingUserSearch ? '待查詢…' : '加載中…';
-            input.placeholder = '讀取本地字庫…';
-            setLoadProgress(null);
+        btn.dataset.action = 'loading';
+        btn.disabled = false;
+        btn.textContent = pendingUserSearch ? '待查詢…' : '加載中…';
+        input.placeholder = '讀取本地字庫…';
+        setLoadProgress(null);
+
+        let source = await getDictionarySource();
+        input.placeholder = source.fromCache ? '讀取本地基礎字庫…' : '下載基礎字庫…';
+        let baseResult;
+        try {
+            baseResult = await loadGzJson('base.json.gz', source, onBaseProgress);
+            validateBaseData(baseResult.data, source);
+        } catch (cacheErr) {
+            if (!source.fromCache) throw cacheErr;
+            console.warn('本地基礎字庫無效，重新下載:', cacheErr);
+            if ('caches' in window && source.cacheName) {
+                await caches.delete(source.cacheName).catch(() => {});
+            }
+            source = createDictionarySource(await fetchDictionaryVersion({ bypassCache: true }));
+            input.placeholder = '重新下載基礎字庫…';
+            baseResult = await loadGzJson('base.json.gz', source, onBaseProgress);
+            validateBaseData(baseResult.data, source);
         }
-        source = await getDictionarySource();
-        if (!source.fromCache) prefetchGzResponse('extra.json.gz', source);
 
-        if (!dictionaryReady) {
-            input.placeholder = source.fromCache ? '讀取本地基礎字庫…' : '下載基礎字庫…';
-            let baseResult;
-            try {
-                baseResult = await loadGzJson('base.json.gz', source, onBaseProgress);
-                if (!Array.isArray(baseResult.data) || !baseResult.data.length) throw new Error('基礎字庫無效');
-            } catch (cacheErr) {
-                if (!source.fromCache) throw cacheErr;
-                console.warn('本地基礎字庫無效，重新下載:', cacheErr);
-                source = createDictionarySource(await fetchDictionaryVersion());
-                prefetchGzResponse('extra.json.gz', source);
-                input.placeholder = '重新下載基礎字庫…';
-                baseResult = await loadGzJson('base.json.gz', source, onBaseProgress);
-                if (!Array.isArray(baseResult.data) || !baseResult.data.length) throw new Error('基礎字庫無效');
-            }
-            baseUpdatedAt = baseResult.updatedAt;
-            updateDataUpdatedAt([baseUpdatedAt]);
-            dictData = baseResult.data;
-            buildBaseIndexes();
-            dictionaryReady = true;
-            setLoadProgress(false);
-            btn.disabled = false;
-            btn.dataset.action = 'search';
-            btn.textContent = '查詢';
-            syncSearchModeUI();
+        updateDataUpdatedAt([baseResult.updatedAt]);
+        dictData = baseResult.data;
+        buildBaseIndexes();
+        dictionaryReady = true;
 
-            const userTyped = getSearchInputValue().trim();
-            if (pendingUserSearch) {
-                pendingUserSearch = false;
-                searchDict(true, { recordHistory: true });
-            } else if (!userTyped) {
-                loadFromUrl();
-            }
+        const baseSaved = source.fromCache ? true : await saveBaseDictionaryCache(source, dictData);
+        currentDictionarySource = toDictionaryMeta(
+            { ...source, hasBase: Boolean(baseSaved), hasExtra: Boolean(source.hasExtra) },
+            source.fromCache ? source.checkedAt : Date.now()
+        );
+        source.responses.clear();
+        source.pendingFetches.clear();
+        if (baseSaved && !source.fromCache) requestDictionaryPersistence();
+
+        setLoadProgress(false);
+        btn.disabled = false;
+        btn.dataset.action = 'search';
+        btn.textContent = '查詢';
+        syncSearchModeUI();
+
+        const userTyped = getSearchInputValue().trim();
+        if (pendingUserSearch) {
+            pendingUserSearch = false;
+            searchDict(true, { recordHistory: true });
+        } else if (!userTyped) {
+            loadFromUrl();
+        }
+
+        if (source.fromCache) {
+            scheduleDictionaryCacheRefresh(currentDictionarySource);
+        }
+
+        if (source.hasExtra) {
+            scheduleIdleTask(() => ensureExtraLoaded({ silent: true }));
+        } else if (activeViewNeedsExtra()) {
+            ensureExtraLoaded({ silent: false });
         }
     } catch (error) {
         console.error('基礎字典加載錯誤:', error);
@@ -1530,80 +2647,9 @@ async function initDictionary() {
         btn.textContent = '重試';
         btn.dataset.action = 'retry';
         btn.disabled = false;
+    } finally {
         dictionaryLoading = false;
-        return;
     }
-
-    const scheduleHideExtraStatus = delay => {
-        if (extraStatusTimer) clearTimeout(extraStatusTimer);
-        extraStatusTimer = setTimeout(() => {
-            status.hidden = true;
-            extraStatusTimer = null;
-        }, delay);
-    };
-    const setStatus = (text, isError = false) => {
-        status.textContent = text;
-        status.classList.toggle('is-error', isError);
-    };
-    const onExtraProgress = (loaded, total) => setStatus(`下載釋義與注釋… ${formatProgress(loaded, total)}`);
-    const extraOpts = { inWorker: true, onDecodeStart: () => setStatus('正在解析釋義與注釋…') };
-
-    try {
-        if (extraStatusTimer) { clearTimeout(extraStatusTimer); extraStatusTimer = null; }
-        status.hidden = false;
-        setStatus(source.fromCache ? '讀取本地釋義與注釋…' : '下載釋義與注釋…');
-        let extraResult;
-        try {
-            extraResult = await loadGzJson('extra.json.gz', source, onExtraProgress, extraOpts);
-            validateDictionaryPair(dictData, extraResult.data);
-        } catch (cacheErr) {
-            if (!source.fromCache) throw cacheErr;
-            console.warn('本地擴展字庫無效，重新下載:', cacheErr);
-            source.responses.delete('extra.json.gz');
-            source.fromCache = false;
-            setStatus('重新下載釋義與注釋…');
-            extraResult = await loadGzJson('extra.json.gz', source, onExtraProgress, extraOpts);
-            validateDictionaryPair(dictData, extraResult.data);
-        }
-
-        const { data: extraData, updatedAt: extraUpdatedAt } = extraResult;
-        updateDataUpdatedAt([baseUpdatedAt, extraUpdatedAt]);
-
-        extraData.forEach((ext, i) => { Object.assign(dictData[i], ext); });
-        exactIndexes.m.clear();
-        dictData.forEach(item => addToIndex(exactIndexes.m, item.m, item));
-        extraLoaded = true;
-        extraLoadFailed = false;
-
-        setStatus('擴展數據加載完成！');
-        if (activePageView === 'syllable') renderSyllableTable();
-        else if (currentMode === 'batch' && _batchState) renderBatchResults(_batchState.text);
-        else if ((currentQuery || hasActiveFilters()) &&
-                 getSearchInputValue().trim() === currentQuery &&
-                 getSelectedMode() === currentMode) {
-            searchDict(false, { animate: false, keepPage: true });
-        }
-
-        if (source.fromCache) {
-            scheduleDictionaryCacheRefresh(source);
-        } else if (!await saveDictionarySource(source, dictData, extraData)) {
-            setStatus('字庫已載入，但無法保存至本地；下次開啟可能需要重新下載', true);
-            scheduleHideExtraStatus(4500);
-            dictionaryLoading = false;
-            return;
-        }
-        requestDictionaryPersistence();
-        scheduleHideExtraStatus(source.fromCache ? 800 : 1400);
-    } catch (error) {
-        console.error('擴充字典加載錯誤:', error);
-        extraLoadFailed = true;
-        if (baseUpdatedAt) updateDataUpdatedAt([baseUpdatedAt]);
-        setStatus('釋義加載失敗，目前僅提供基礎查詢', true);
-        if (currentMode === 'meaning' && currentQuery) searchDict(false);
-        scheduleHideExtraStatus(4500);
-    }
-
-    dictionaryLoading = false;
 }
 
 function loadFromUrl() {
@@ -1627,11 +2673,7 @@ function loadFromUrl() {
         searchDict(false);
     } else {
         setSearchInputValue('', { all: true });
-        currentQuery = '';
-        currentResults = [];
-        _batchState = null;
-        syncNavButtons();
-        renderWelcomePage(true);
+        showWelcomeState({ updateUrl: false });
     }
 }
 
@@ -1770,65 +2812,6 @@ function sortResults(results, sortKey) {
     return sorted;
 }
 
-function sliceAroundHit(text, terms, leadContext = 14) {
-    const list = Array.isArray(terms) ? terms : (terms ? [terms] : []);
-    if (!list.length) return text;
-    let firstIdx = -1;
-    for (const t of list) {
-        const idx = text.indexOf(t);
-        if (idx !== -1 && (firstIdx === -1 || idx < firstIdx)) firstIdx = idx;
-    }
-    if (firstIdx <= leadContext + 4) return text;
-    return `…${text.slice(Math.max(0, firstIdx - leadContext))}`;
-}
-
-function pickBestTermMatch(texts, terms) {
-    let bestIdx = -1;
-    let bestScore = 0;
-    texts.forEach((text, idx) => {
-        const s = String(text);
-        const score = terms.reduce((n, t) => n + (s.includes(t) ? 1 : 0), 0);
-        if (score > bestScore) {
-            bestScore = score;
-            bestIdx = idx;
-        }
-    });
-    return bestIdx;
-}
-
-function buildCompactSummary(item) {
-    const senses = item.d?.[1] || [];
-    const inlineOpts = { linkBraces: false };
-    if (currentMode === 'meaning' && currentQuery) {
-        const terms = parseMeaningTerms(currentQuery);
-        const bestSenseIdx = pickBestTermMatch(senses, terms);
-        if (bestSenseIdx !== -1) {
-            const clean = cleanSpaces(senses[bestSenseIdx]);
-            const prefix = senses.length > 1 ? `<span class="compact-sense-tag">${bestSenseIdx + 1}.</span>` : '';
-            return {
-                title: senses.length > 1 ? `(${bestSenseIdx + 1}) ${clean}` : clean,
-                html: `${prefix}${formatRichText(sliceAroundHit(clean, terms), inlineOpts)}`,
-            };
-        }
-        if (item.n) {
-            const lines = String(item.n).split(/\r?\n|\r/).map(l => l.trim()).filter(Boolean);
-            const bestLineIdx = pickBestTermMatch(lines, terms);
-            if (bestLineIdx !== -1) {
-                const clean = cleanSpaces(lines[bestLineIdx]);
-                return {
-                    title: `[注釋] ${clean}`,
-                    html: `<span class="compact-note-tag">[注]</span>${formatRichText(sliceAroundHit(clean, terms), inlineOpts)}`,
-                };
-            }
-        }
-    }
-
-    const fallback = senses[0]
-        ? cleanSpaces(senses[0])
-        : (item.n ? cleanSpaces(item.n) : '暫無釋義');
-    return { title: fallback, html: formatRichText(fallback, inlineOpts) };
-}
-
 function updateSearchUrl({ replace = false } = {}) {
     const url = new URL(window.location);
     const isSyllable = activePageView === 'syllable';
@@ -1858,33 +2841,10 @@ function pageWindow(page, totalPages) {
     return Array.from(pages).sort((a, b) => a - b);
 }
 
-function createPageButton(label, page, disabled = false, current = false) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.textContent = label;
-    btn.disabled = disabled;
-    if (current) btn.classList.add('is-active');
-    btn.addEventListener('click', () => {
-        if (!disabled && !current) goToPage(page);
-    });
-    return btn;
-}
-
-function createSelectControl(className, labelText, options, selectedValue, onChange) {
-    const label = document.createElement('label');
-    label.className = className;
-    label.textContent = labelText;
-    const select = document.createElement('select');
-    options.forEach(({ value, label: text }) => {
-        const option = document.createElement('option');
-        option.value = String(value);
-        option.textContent = text;
-        option.selected = value === selectedValue;
-        select.appendChild(option);
-    });
-    select.addEventListener('change', () => onChange(select.value));
-    label.appendChild(select);
-    return label;
+function renderSelectControl(className, labelText, options, selectedValue, attr) {
+    return `<label class="${className}">${labelText}<select data-${attr}>${options.map(({ value, label }) =>
+        `<option value="${escapeHtml(String(value))}"${value === selectedValue ? ' selected' : ''}>${escapeHtml(label)}</option>`
+    ).join('')}</select></label>`;
 }
 
 function createPaginationBar(total, position = 'top', includeOptions = position === 'top') {
@@ -1894,67 +2854,49 @@ function createPaginationBar(total, position = 'top', includeOptions = position 
     const bar = document.createElement('nav');
     bar.className = `pagination-bar ${position}`;
 
-    const summary = document.createElement('div');
-    summary.className = 'pagination-summary';
-    summary.innerHTML = `找到<b>${total}</b>條，顯示<b>${start}–${end}</b>條 / 第<b>${currentPage}</b>頁，共<b>${totalPages}</b>頁`;
-    bar.appendChild(summary);
+    const optionsHtml = includeOptions
+        ? `<div class="pagination-options">${renderSelectControl(
+            'pagination-size', '每頁', PAGE_SIZE_OPTIONS.map(s => ({ value: s, label: `${s}條` })), pageSize, 'page-size'
+        )}${renderSelectControl('sort-select', '排序', SORT_OPTIONS, currentSort, 'sort-select')}</div>`
+        : '';
 
-    const controls = document.createElement('div');
-    controls.className = 'pagination-controls';
-
-    if (includeOptions) {
-        if (total > 1) {
-            const viewSwitch = document.createElement('div');
-            viewSwitch.className = 'view-switch';
-            viewSwitch.innerHTML = renderOptionButtons([
-                { val: 'card', label: '卡片' },
-                { val: 'table', label: '列表' },
-            ], resultView, 'result-view');
-            controls.appendChild(viewSwitch);
-        }
-        controls.appendChild(createSelectControl(
-            'pagination-size', '每頁',
-            PAGE_SIZE_OPTIONS.map(size => ({ value: size, label: `${size}條` })),
-            pageSize, changePageSize
-        ));
-        controls.appendChild(createSelectControl(
-            'sort-select', '排序',
-            SORT_OPTIONS, currentSort, changeSort
-        ));
-    }
-
+    let pagesHtml = '';
     if (totalPages > 1) {
-        controls.appendChild(createPageButton('首頁', 1, currentPage === 1));
-        controls.appendChild(createPageButton('上一頁', currentPage - 1, currentPage === 1));
-
+        const pageBtn = (label, page, disabled = false, active = false, cls = '') =>
+            `<button type="button"${cls ? ` class="${cls}"` : ''}${disabled ? ' disabled' : ''}${active ? '' : ` data-page="${page}"`}>${label}</button>`;
         let last = 0;
-        pageWindow(currentPage, totalPages).forEach(page => {
-            if (page - last > 1) {
-                const ellipsis = document.createElement('span');
-                ellipsis.className = 'pagination-ellipsis';
-                ellipsis.textContent = '…';
-                controls.appendChild(ellipsis);
-            }
-            controls.appendChild(createPageButton(String(page), page, false, page === currentPage));
+        const nums = pageWindow(currentPage, totalPages).map(page => {
+            const gap = page - last > 1 ? '<span class="pagination-ellipsis">…</span>' : '';
             last = page;
-        });
-
-        controls.appendChild(createPageButton('下一頁', currentPage + 1, currentPage === totalPages));
-        controls.appendChild(createPageButton('末頁', totalPages, currentPage === totalPages));
+            return gap + pageBtn(String(page), page, false, page === currentPage, page === currentPage ? 'is-active' : '');
+        }).join('');
+        pagesHtml = `<div class="pagination-pages">${
+            pageBtn('首頁', 1, currentPage === 1, false, 'page-edge-btn') +
+            pageBtn('上一頁', currentPage - 1, currentPage === 1) +
+            nums +
+            pageBtn('下一頁', currentPage + 1, currentPage === totalPages) +
+            pageBtn('末頁', totalPages, currentPage === totalPages, false, 'page-edge-btn')
+        }</div>`;
     }
 
-    bar.appendChild(controls);
+    bar.innerHTML = `<div class="pagination-summary">找到<b>${total}</b>條，顯示<b>${start}–${end}</b>條 / 第<b>${currentPage}</b>頁，共<b>${totalPages}</b>頁</div>${optionsHtml}${pagesHtml}`;
     return bar;
 }
 
 function renderItemSectionsHtml(item) {
-    let meaningsHtml = '<p class="empty-meaning">暫無釋義</p>';
+    let meaningsHtml;
     let meaningNote = '';
     if (item.d?.[1]?.length > 0) {
         meaningNote = item.d[0] ? `<span class="section-note">（${escapeHtml(item.d[0])}）</span>` : '';
         meaningsHtml = `<ol class="meanings-list">${item.d[1].map((m, i) =>
             `<li><span class="sense-num">${i + 1}</span><span class="meaning-text">${parseLinks(m, formatRichText)}</span></li>`
         ).join('')}</ol>`;
+    } else if (!extraLoaded) {
+        meaningsHtml = extraLoadFailed
+            ? `<div class="empty-meaning is-failed"><span>釋義與注釋加載失敗</span><button type="button" class="btn-outline" data-retry-extra="true">重新加載</button></div>`
+            : `<p class="empty-meaning is-loading">正在加載釋義與注釋…</p>`;
+    } else {
+        meaningsHtml = `<p class="empty-meaning">${item.n ? '暫無獨立義項（參見下方注釋）' : '暫無釋義'}</p>`;
     }
     const annotationHtml = item.n ? renderAnnotation(item.n) : '';
     return `
@@ -1970,14 +2912,6 @@ function renderItemSectionsHtml(item) {
         </div>` : ''}`;
 }
 
-function getItemUrls(z) {
-    const enc = z ? encodeURIComponent(z) : '';
-    return {
-        ziUrl: `https://zi.tools/zi/${enc}`,
-        rhymeUrl: `https://suzukish.sakura.ne.jp/search/xianqin/index.php?yunzi=${enc}`,
-    };
-}
-
 function renderResultCard(item, idx, animate = true) {
     const card = document.createElement('div');
     card.className = 'result-card';
@@ -1991,7 +2925,9 @@ function renderResultCard(item, idx, animate = true) {
     const safeY = escapeHtml(item.y) || '—';
     const safeP = escapeHtml(item.p) || '—';
     const safeM = escapeHtml(item.m);
-    const { ziUrl, rhymeUrl } = getItemUrls(item.z);
+    const enc = item.z ? encodeURIComponent(item.z) : '';
+    const ziUrl = `https://zi.tools/zi/${enc}`;
+    const rhymeUrl = `https://suzukish.sakura.ne.jp/search/xianqin/index.php?yunzi=${enc}`;
 
     let tags = '';
     if (item.a) tags += `<button class="tag xiesheng-tag" type="button" data-exact-search="${safeA}" title="點擊查找同諧聲域字">諧聲域: ${safeA}</button>`;
@@ -2028,68 +2964,20 @@ function renderResultCard(item, idx, animate = true) {
     return card;
 }
 
-function renderCompactTable(items) {
-    const wrap = document.createElement('div');
-    wrap.className = 'compact-table-wrap';
-    wrap.lang = document.documentElement.lang;
-
-    const rowsHtml = items.map((item, idx) => {
-        const safeZ = escapeHtml(item.z) || '？';
-        const safeY = escapeHtml(item.y) || '—';
-        const safeP = escapeHtml(item.p) || '—';
-        const safeM = escapeHtml(item.m);
-        const safeA = escapeHtml(item.a);
-        const { ziUrl, rhymeUrl } = getItemUrls(item.z);
-        const rhymes = [item.s === 1 ? '詩' : '', item.q === 1 ? '戰' : ''].filter(Boolean).join('·') || '—';
-        const summary = buildCompactSummary(item);
-
-        return `
-            <tr class="compact-row" data-compact-toggle="${idx}">
-                <td class="compact-char">${safeZ}</td>
-                <td class="compact-phonetic">${safeY}</td>
-                <td class="compact-pinyin">${safeP}</td>
-                <td>${item.m ? `<button type="button" class="compact-link-btn" data-exact-search="${safeM}" title="查詢同聲首字">${safeM}</button>` : '—'}</td>
-                <td>${item.a ? `<button type="button" class="compact-link-btn compact-domain" data-exact-search="${safeA}" title="查詢同諧聲域字">${safeA}</button>` : '—'}</td>
-                <td class="compact-rhyme">${rhymes}</td>
-                <td class="compact-summary" title="${escapeHtml(summary.title)}">${summary.html}</td>
-                <td class="compact-expand-cell"><button type="button" class="compact-expand-btn" data-compact-expand="${idx}">展開 ▾</button></td>
-            </tr>
-            <tr class="compact-detail-row" data-compact-detail="${idx}" hidden>
-                <td colspan="8">
-                    <div class="compact-detail-inner">
-                        <div class="compact-detail-links">
-                            ${item.z ? `<a href="${ziUrl}" target="_blank" rel="noopener">字統網字源↗</a>` : ''}
-                            ${item.s === 1 ? `<a href="${rhymeUrl}" target="_blank" rel="noopener noreferrer">見詩經韻↗</a>` : ''}
-                            ${item.q === 1 ? `<a href="${rhymeUrl}" target="_blank" rel="noopener noreferrer">見戰國韻↗</a>` : ''}
-                        </div>
-                        ${renderItemSectionsHtml(item)}
-                    </div>
-                </td>
-            </tr>`;
-    }).join('');
-
-    wrap.innerHTML = `
-        <table class="compact-table">
-            <thead>
-                <tr><th>字</th><th>擬音</th><th>拼音</th><th>聲首</th><th>諧聲域</th><th>韻例</th><th>釋義摘要</th><th></th></tr>
-            </thead>
-            <tbody>${rowsHtml}</tbody>
-        </table>`;
-    return wrap;
-}
-
 function renderPaginatedResults(updateUrl = true, shouldScroll = false, { replaceUrl = false, animate = true } = {}) {
     const resultsDiv = $('results');
     resultsDiv.replaceChildren();
     if (!currentQuery && !hasActiveFilters()) return;
 
     if (!currentResults.length) {
-        syncLayoutWidth(false);
         const filterHint = hasActiveFilters()
             ? `<br><button type="button" class="btn-outline is-danger no-result-reset-btn" data-clear-all-filters="true">清除音韻篩選條件 (${getActiveFilterCount()})</button>`
             : '';
         const queryTitle = currentQuery ? `未找到“${escapeHtml(currentQuery)}”的相關條目` : '未找到符合當前音韻篩選條件的條目';
-        resultsDiv.innerHTML = `<div class="no-result">${queryTitle}<br><span>可嘗試調整關鍵字、切換搜索模式或放寬音韻篩選條件</span>${filterHint}</div>`;
+        const subHint = currentQuery && CJK_RE.test(currentQuery)
+            ? '本表按傳世繁體字頭收錄，若輸入簡體字請改用對應繁體重試；亦可切換搜索模式或放寬篩選條件'
+            : '可嘗試調整關鍵字、切換搜索模式或放寬音韻篩選條件';
+        resultsDiv.innerHTML = `<div class="no-result">${queryTitle}<br><span>${subHint}</span>${filterHint}</div>`;
         if (updateUrl) updateSearchUrl({ replace: replaceUrl });
         return;
     }
@@ -2099,18 +2987,11 @@ function renderPaginatedResults(updateUrl = true, shouldScroll = false, { replac
     currentPage = Math.min(Math.max(1, currentPage), totalPages);
     const startIndex = (currentPage - 1) * pageSize;
     const displayResults = sortedResults.slice(startIndex, startIndex + pageSize);
-    const isTableView = resultView === 'table' && displayResults.length > 1;
-    syncLayoutWidth(isTableView);
 
     resultsDiv.appendChild(createPaginationBar(sortedResults.length, 'top'));
-
-    if (isTableView) {
-        resultsDiv.appendChild(renderCompactTable(displayResults));
-    } else {
-        const fragment = document.createDocumentFragment();
-        displayResults.forEach((item, idx) => fragment.appendChild(renderResultCard(item, idx, animate)));
-        resultsDiv.appendChild(fragment);
-    }
+    const fragment = document.createDocumentFragment();
+    displayResults.forEach((item, idx) => fragment.appendChild(renderResultCard(item, idx, animate)));
+    resultsDiv.appendChild(fragment);
 
     if (sortedResults.length > pageSize) {
         resultsDiv.appendChild(createPaginationBar(sortedResults.length, 'bottom', false));
@@ -2128,7 +3009,7 @@ function goToPage(page) {
     if (nextPage === currentPage) return;
     currentPage = nextPage;
     renderPaginatedResults(false, true, { animate: false });
-    document.querySelector('.pagination-bar.top button.is-active')?.focus({ preventScroll: true });
+    document.querySelector('.pagination-bar.top .pagination-pages button.is-active')?.focus({ preventScroll: true });
 }
 
 function changePageSize(value) {
@@ -2189,13 +3070,22 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
     }
 
     _batchState = null;
+    if (activeFilters.att.size > 0 && !extraLoaded) {
+        if (!extraLoadFailed) ensureExtraLoaded({ silent: false });
+        resultsDiv.innerHTML = extraLoadFailed
+            ? `<div class="no-result">韻例與釋義數據加載失敗，暫無法篩選「先秦韻例」<br><span>請檢查網絡連線後重試，或先移除韻例篩選條件</span><br><button type="button" class="btn-outline is-danger no-result-reset-btn" data-retry-extra="true">重新加載擴展數據</button></div>`
+            : `<div class="no-result">正在加載先秦韻例與釋義數據，請稍候…<br><span>加載完成後將自動顯示篩選結果</span></div>`;
+        if (updateUrl) updateSearchUrl({ replace: replaceUrl });
+        return;
+    }
+
     const finishOpts = { query, mode, updateUrl, replaceUrl, recordHistory, animate };
     let results = [];
     if (!query && hasFilter) {
         results = dictData.filter(itemMatchesPhonologyFilters);
     } else if (mode === 'meaning') {
         if (!extraLoaded) {
-            syncLayoutWidth(false);
+            if (!extraLoadFailed) ensureExtraLoaded({ silent: false });
             resultsDiv.innerHTML = extraLoadFailed
                 ? `<div class="no-result">釋義數據加載失敗，暫無法使用釋義反查<br><span>請檢查網絡連線後重試</span><br><button type="button" class="btn-outline is-danger no-result-reset-btn" data-retry-extra="true">重新加載釋義數據</button></div>`
                 : `<div class="no-result">正在加載釋義與注釋索引，請稍候…<br><span>加載完成後將自動顯示“${escapeHtml(query)}”的反查結果</span></div>`;
@@ -2214,7 +3104,6 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
             if (!result.ok) {
                 regexErrorDiv.textContent = result.msg;
                 regexErrorDiv.hidden = false;
-                syncLayoutWidth(false);
                 if (updateUrl) updateSearchUrl({ replace: true });
                 return;
             }
@@ -2224,6 +3113,14 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
             const exactStr = (query.startsWith('"') && query.endsWith('"')) ? query.slice(1, -1) : query;
             const seen = new Set();
             ALL_INDEX_KEYS.forEach(k => appendUnique(results, seen, exactIndexes[k].get(exactStr)));
+            if (!extraLoaded) {
+                if (!extraLoadFailed) ensureExtraLoaded({ silent: false });
+                if (!results.length && !extraLoadFailed) {
+                    resultsDiv.innerHTML = `<div class="no-result">正在加載擴展數據以檢索聲首與釋義，請稍候…<br><span>加載完成後將自動顯示“${escapeHtml(query)}”的精確匹配結果</span></div>`;
+                    if (updateUrl) updateSearchUrl({ replace: replaceUrl });
+                    return;
+                }
+            }
         } else {
             const tokens = query.split(/\s+/).flatMap(p =>
                 (p.match(CJK_TOKEN_RE) || []).flatMap(m => CJK_RE.test(m) ? Array.from(m) : [m])
@@ -2257,6 +3154,9 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
     }
 
     finishSearchResults(results, finishOpts);
+    if (results.length > 0 && !extraLoaded && !extraLoadFailed) {
+        ensureExtraLoaded({ silent: false });
+    }
 }
 
 function buildSyllableGrid() {
@@ -2289,7 +3189,6 @@ function buildSyllableGrid() {
         seenSyl.add(item.y);
     });
 
-    // htmlCache：按篩選狀態緩存整表 HTML，來回切換時免去重新拼接。
     return (syllableGridCache = { cells, totalSyllables: seenSyl.size, htmlCache: new Map(), gen: String(++syllableGridGen) });
 }
 
@@ -2319,11 +3218,15 @@ function renderSyllableInspector(cell) {
                     <span class="insp-phonetic">${escapeHtml(sg.y)}</span>
                     <span class="insp-pinyin">${escapeHtml(sg.p)}</span>
                     <span class="syl-insp-count">共${sg.items.length}字</span>
-                    <button type="button" class="btn-outline syl-insp-lookup-btn" data-exact-search="${escapeHtml(sg.y)}">在字典查看此小韻↗</button>
+                    <button type="button" class="btn-outline syl-insp-lookup-btn" data-exact-search="${escapeHtml(sg.y)}">在字典查看↗</button>
                 </div>
                 <div class="syl-insp-chars">${charsHtml}</div>
             </div>`;
     }).join('');
+
+    const extraStatusBtn = (!extraLoaded && extraLoadFailed)
+        ? `<button type="button" class="btn-outline is-danger" data-retry-extra="true">重試加載釋義</button>`
+        : (!extraLoaded ? `<span class="inspector-sub">正在加載釋義…</span>` : '');
 
     return `
         <div class="inspector-panel">
@@ -2333,7 +3236,10 @@ function renderSyllableInspector(cell) {
                     <strong>聲母${escapeHtml(cell.initial)} - 介音${escapeHtml(medDef?.short || '∅')} - 韻基 ${escapeHtml(rowDef?.label || cell.tableRow)}</strong>
                     <span class="inspector-sub">（共${sylGroups.length}小韻，${cell.items.length}條字音）</span>
                 </div>
-                <button type="button" class="btn-outline" data-close-syl-inspector="true">關閉</button>
+                <div class="inspector-actions">
+                    ${extraStatusBtn}
+                    <button type="button" class="btn-outline" data-close-syl-inspector="true">×</button>
+                </div>
             </div>
             <div class="syllable-inspector-body">${groupsHtml}</div>
         </div>`;
@@ -2344,19 +3250,36 @@ function syllableGridStateKey() {
     return `${vGroup}|${medial}|${displayMode}|${hideEmpty ? 1 : 0}`;
 }
 
+function updateSyllableSubtitle(totalSyllables, stats = null) {
+    const subtitle = document.querySelector('.syllable-subtitle');
+    if (!subtitle) return;
+    const q = syllableTableState.search.trim();
+    if (q && stats) {
+        subtitle.innerHTML = stats.cellCount
+            ? `匹配<b>${stats.cellCount}</b>格、<b>${stats.matchedItemCount}</b>條字音（全表共${totalSyllables}個音節）`
+            : `未匹配到音節（全表共${totalSyllables}個音節）`;
+    } else if ((syllableTableState.vGroup !== 'all' || syllableTableState.medial !== 'all') && stats) {
+        subtitle.innerHTML = `當前顯示<b>${stats.cellCount}</b>格、<b>${stats.syllableCount}</b>個音節、<b>${stats.itemCount}</b>條字音（全表共${totalSyllables}個音節）`;
+    } else {
+        subtitle.innerHTML = `共<b>${totalSyllables}</b>個音節、<b>${dictData.length}</b>條字音`;
+    }
+}
+
 function buildSyllableGridHtml(cells) {
     const { vGroup, medial, displayMode, search, hideEmpty } = syllableTableState;
     const q = search.trim().toLowerCase();
 
     const filteredRows = SYLLABLE_RHYME_ROWS.filter(r => vGroup === 'all' || r.vGroup === vGroup);
     const filteredMeds = MEDIAL_DEFS.filter(m => medial === 'all' || m.key === medial);
-    const itemMatchesQ = it => it.z?.toLowerCase().includes(q) || it.y?.toLowerCase().includes(q) || it.p?.toLowerCase().includes(q);
+    const itemMatchesQ = it => Boolean(
+        it._lcYP?.includes(q) || it.z?.toLowerCase().includes(q) || it.a?.toLowerCase().includes(q)
+    );
     const matchCache = new Map();
     const cellMatchesSearch = cell => {
         if (!q) return true;
         let hit = matchCache.get(cell);
         if (hit === undefined) {
-            hit = cell.items.some(it => itemMatchesQ(it) || it.a?.toLowerCase().includes(q));
+            hit = cell.items.some(itemMatchesQ);
             matchCache.set(cell, hit);
         }
         return hit;
@@ -2389,9 +3312,10 @@ function buildSyllableGridHtml(cells) {
         if (displayMode === 'ipa') {
             const groups = cell.sylByTone[tone];
             if (!groups.length) return '';
-            return `<div class="syl-tone-line">${groups.map(sg =>
-                `<span class="syl-ipa-pill ${cls}">${escapeHtml(sg.y)}<small>(${sg.items.length})</small></span>`
-            ).join('')}</div>`;
+            return `<div class="syl-tone-line">${groups.map(sg => {
+                const hit = q && sg.items.some(itemMatchesQ);
+                return `<span class="syl-ipa-pill ${cls}${hit ? ' is-hit' : ''}">${escapeHtml(sg.y)}<small>(${sg.items.length})</small></span>`;
+            }).join('')}</div>`;
         }
         const list = cell.byTone[tone];
         if (!list.length) return '';
@@ -2402,6 +3326,10 @@ function buildSyllableGridHtml(cells) {
         return `<div class="syl-tone-span ${cls}" title="${tone}聲（${escapeHtml(list[0]?.y || '')}）">${chars}</div>`;
     }).join('');
 
+    let cellCount = 0;
+    let syllableCount = 0;
+    let itemCount = 0;
+    let matchedItemCount = 0;
     let tbodyHtml = '';
     activeSubRows.forEach(({ rowDef, medRows }) => {
         medRows.forEach((medDef, mIdx) => {
@@ -2413,11 +3341,18 @@ function buildSyllableGridHtml(cells) {
                 : '';
             const medCell = `<th scope="row" class="syl-row-med">${escapeHtml(medDef.short)}</th>`;
 
-            // 單元格本身即可點擊（不再內嵌 button），可減少約兩千個節點，加快解析與排版。
             const dataCells = visibleInitials.map(init => {
                 const cellKey = `${rowDef.key}|${medDef.key}|${init}`;
                 const cell = cells.get(cellKey);
                 if (!cell || !cellMatchesSearch(cell)) return '<td class="syl-cell is-empty"></td>';
+                cellCount++;
+                syllableCount += cell.syllables.size;
+                itemCount += cell.items.length;
+                if (q) {
+                    for (const it of cell.items) {
+                        if (itemMatchesQ(it)) matchedItemCount++;
+                    }
+                }
                 return `<td class="syl-cell" data-syl-cell="${escapeHtml(cellKey)}" tabindex="0" role="button" title="點擊查看${escapeHtml(init)}-${escapeHtml(medDef.code)}${escapeHtml(rowDef.label)}的小韻與釋義">${renderCellInner(cell)}</td>`;
             }).join('');
 
@@ -2425,11 +3360,24 @@ function buildSyllableGridHtml(cells) {
         });
     });
 
-    if (!visibleInitials.length || !tbodyHtml) return '<div class="no-result">當前篩選條件下無匹配音節</div>';
+    const stats = { cellCount, syllableCount, itemCount, matchedItemCount };
+    if (!visibleInitials.length || !tbodyHtml) {
+        return { html: '<div class="no-result">當前篩選條件下無匹配音節</div>', stats };
+    }
 
-    const groupHeadersHtml = visibleGroups.map(g => `<th colspan="${g.visibleInitials.length}">${escapeHtml(g.label)}</th>`).join('');
+    const groupHeadersHtml = visibleGroups.map(g => `<th colspan="${g.visibleInitials.length}" data-syl-group-head="${escapeHtml(g.key)}">${escapeHtml(g.label)}</th>`).join('');
     const initHeadersHtml = visibleInitials.map(init => `<th scope="col">${escapeHtml(init)}-</th>`).join('');
-    return `
+    const jumpBarHtml = visibleGroups.length > 1 ? `
+        <div class="syl-jump-bar">
+            <span class="syl-jump-label">聲母組：</span>
+            <div class="syl-jump-btns">${visibleGroups.map(g =>
+                `<button type="button" class="syl-jump-btn" data-syl-jump="${escapeHtml(g.key)}">${escapeHtml(g.label)}</button>`
+            ).join('')}</div>
+            <span class="syl-scroll-hint">⇄ 左右滑動查看聲母</span>
+        </div>` : '';
+    return {
+        html: `
+        ${jumpBarHtml}
         <div class="syllable-grid-wrap">
             <table class="syllable-grid-table">
                 <thead>
@@ -2442,7 +3390,24 @@ function buildSyllableGridHtml(cells) {
                 </thead>
                 <tbody>${tbodyHtml}</tbody>
             </table>
-        </div>`;
+        </div>`,
+        stats,
+    };
+}
+
+function jumpToSyllableGroup(groupKey) {
+    if (!groupKey) return;
+    const view = $('syllableGridSlot')?.querySelector('.syl-grid-view:not(.is-cached)');
+    const wrap = view?.querySelector('.syllable-grid-wrap');
+    const th = wrap?.querySelector(`th[data-syl-group-head="${CSS.escape(groupKey)}"]`);
+    if (!wrap || !th) return;
+    const stickyLeftW = (wrap.querySelector('.syl-corner-rime')?.offsetWidth || 68) +
+        (wrap.querySelector('.syl-corner-med')?.offsetWidth || 26);
+    const targetLeft = Math.max(
+        0,
+        wrap.scrollLeft + (th.getBoundingClientRect().left - wrap.getBoundingClientRect().left) - stickyLeftW
+    );
+    wrap.scrollTo({ left: targetLeft, behavior: 'smooth' });
 }
 
 function markActiveSyllableCell(root) {
@@ -2459,34 +3424,34 @@ function paintSyllableGrid() {
     if (activePageView !== 'syllable' || !gridSlot || !dictData.length) return;
 
     const grid = buildSyllableGrid();
-    const key = syllableTableState.search.trim() ? '' : syllableGridStateKey();
+    const hasSearch = Boolean(syllableTableState.search.trim());
+    const key = hasSearch ? '' : syllableGridStateKey();
     const views = Array.from(gridSlot.children);
     const prevWrap = views.find(v => !v.classList.contains('is-cached'))?.querySelector('.syllable-grid-wrap');
     const prevScrollLeft = prevWrap ? prevWrap.scrollLeft : 0;
     const prevScrollTop = prevWrap ? prevWrap.scrollTop : 0;
 
-    // 已排版過的視圖直接切回（保留排版結果），不再重新解析與排版。
     let next = key ? views.find(v => v.dataset.sylView === key && v.dataset.gen === grid.gen) : null;
     if (!next) {
-        let html = key ? grid.htmlCache.get(key) : null;
-        if (html == null) {
-            html = buildSyllableGridHtml(grid.cells);
+        let entry = key ? grid.htmlCache.get(key) : null;
+        if (!entry) {
+            entry = buildSyllableGridHtml(grid.cells);
             if (key) {
                 if (grid.htmlCache.size >= SYLLABLE_HTML_CACHE_MAX) grid.htmlCache.delete(grid.htmlCache.keys().next().value);
-                grid.htmlCache.set(key, html);
+                grid.htmlCache.set(key, entry);
             }
         }
         next = document.createElement('div');
         next.className = 'syl-grid-view';
         next.dataset.sylView = key;
         next.dataset.gen = grid.gen;
-        next.innerHTML = html;
+        next._sylStats = entry.stats;
+        next.innerHTML = entry.html;
         gridSlot.appendChild(next);
     }
     next.classList.remove('is-cached');
     next.dataset.used = String(++syllableViewClock);
 
-    // 其餘視圖：可緩存的保留最近用過的幾個，其餘（佔位、搜索結果、舊數據）移除。
     Array.from(gridSlot.children)
         .filter(v => v !== next)
         .sort((a, b) => (Number(b.dataset.used) || 0) - (Number(a.dataset.used) || 0))
@@ -2497,15 +3462,29 @@ function paintSyllableGrid() {
             else v.remove();
         });
 
+    updateSyllableSubtitle(grid.totalSyllables, next._sylStats);
     markActiveSyllableCell(next);
     const nextWrap = next.querySelector('.syllable-grid-wrap');
     if (nextWrap) {
-        nextWrap.scrollLeft = prevScrollLeft;
-        nextWrap.scrollTop = prevScrollTop;
+        if (hasSearch) {
+            const firstHit = nextWrap.querySelector('.syl-hit, .syl-ipa-pill.is-hit')?.closest('.syl-cell')
+                || nextWrap.querySelector('.syl-cell[data-syl-cell]');
+            if (firstHit) {
+                const wrapRect = nextWrap.getBoundingClientRect();
+                const hitRect = firstHit.getBoundingClientRect();
+                const headH = nextWrap.querySelector('thead')?.offsetHeight || 60;
+                const leftW = (nextWrap.querySelector('.syl-corner-rime')?.offsetWidth || 72) +
+                    (nextWrap.querySelector('.syl-corner-med')?.offsetWidth || 28);
+                nextWrap.scrollTop = Math.max(0, nextWrap.scrollTop + (hitRect.top - wrapRect.top) - headH - 12);
+                nextWrap.scrollLeft = Math.max(0, nextWrap.scrollLeft + (hitRect.left - wrapRect.left) - leftW - 12);
+            }
+        } else {
+            nextWrap.scrollLeft = prevScrollLeft;
+            nextWrap.scrollTop = prevScrollTop;
+        }
     }
 }
 
-// 整表重繪較重（數千單元格），延後到下一幀之後執行：按鈕狀態先即時更新，連續點擊只重繪一次。
 function scheduleSyllableGridPaint() {
     if (syllableGridPaintPending) return;
     syllableGridPaintPending = true;
@@ -2515,7 +3494,6 @@ function scheduleSyllableGridPaint() {
 function renderSyllableTable() {
     const resultsDiv = $('results');
     if (!resultsDiv) return;
-    syncLayoutWidth(true);
 
     if (!dictData.length) {
         resultsDiv.innerHTML = '<div class="no-result">正在加載音節表數據…</div>';
@@ -2529,9 +3507,10 @@ function renderSyllableTable() {
         resultsDiv.innerHTML = `
             <div class="syllable-table-container">
                 <div class="syllable-header-card">
+                    <button type="button" class="btn-outline syllable-return-btn" data-return-to-search="true">← 返回查詢</button>
                     <div class="panel-header syllable-header-top">
                         <div>
-                            <h2 class="syllable-title">上古漢語音節表</h2>
+                            <h2 class="syllable-title">音節表</h2>
                             <p class="syllable-subtitle"></p>
                         </div>
                         <div class="syllable-legend">
@@ -2551,7 +3530,7 @@ function renderSyllableTable() {
                             ], displayMode, 'syl-mode')}</div>
                             <button type="button" class="btn-outline syl-toggle-empty-btn" data-syl-empty="true">僅顯示有字行列</button>
                             <input type="search" id="syllableSearchInput" class="syl-search-input"
-                                   placeholder="表內定位漢字/擬音/拼音…" value="${escapeHtml(search)}">
+                                   placeholder="表內定位漢字/擬音/拼音/諧聲域…" value="${escapeHtml(search)}">
                         </div>
                     </div>
                 </div>
@@ -2561,8 +3540,9 @@ function renderSyllableTable() {
     }
 
     const container = resultsDiv.querySelector('.syllable-table-container');
-    const subtitle = container.querySelector('.syllable-subtitle');
-    if (subtitle) subtitle.innerHTML = `共<b>${totalSyllables}</b>個音節、<b>${dictData.length}</b>條字音`;
+    if (!search.trim() && vGroup === 'all' && medial === 'all') {
+        updateSyllableSubtitle(totalSyllables);
+    }
     for (const [attr, key, activeVal] of [['syl-vgroup', 'sylVgroup', vGroup], ['syl-med', 'sylMed', medial], ['syl-mode', 'sylMode', displayMode]]) {
         container.querySelectorAll(`[data-${attr}]`).forEach(btn => {
             btn.classList.toggle('is-active', btn.dataset[key] === activeVal);
@@ -2708,10 +3688,15 @@ function renderBatchReadingMeanings(it) {
         const dots = findTopLevelPeriods(firstLine);
         const clipped = clipText(dots.length ? firstLine.slice(0, dots[0] + 1).trim() : firstLine, 64);
         if (clipped) {
-            return `<span class="compact-note-tag">[注]</span><span>${formatRichText(clipped, plainOpts)}</span>`;
+            return `<span class="batch-note-tag">[注]</span><span>${formatRichText(clipped, plainOpts)}</span>`;
         }
     }
-    return `<span class="batch-sense-empty">${(!extraLoaded && !extraLoadFailed) ? '正在加載釋義…' : '暫無釋義'}</span>`;
+    if (!extraLoaded) {
+        return extraLoadFailed
+            ? `<span class="batch-sense-empty is-failed">釋義加載失敗 <button type="button" class="btn-outline" data-retry-extra="true">重試</button></span>`
+            : `<span class="batch-sense-empty">正在加載釋義…</span>`;
+    }
+    return `<span class="batch-sense-empty">暫無釋義</span>`;
 }
 
 function renderBatchInspector(state) {
@@ -2736,16 +3721,18 @@ function renderBatchInspector(state) {
             ${sameCharCount > 1 && row.items.length > 1 ? `<button type="button" class="btn-outline batch-apply-all-btn" data-select-reading="${idx}" data-select-all-char="${safeChar}" title="將全篇所有“${safeChar}”均設為此讀音">全篇適用</button>` : ''}
         </li>`).join('');
 
+    const inspBox = buildResizableBoxAttrs('inspector');
     return `
-        <div class="inspector-panel">
+        <div class="inspector-panel is-resizable-box${inspBox.cls}" data-resizable-panel="inspector"${inspBox.style}>
+            ${renderResizeHandlesHtml('inspector', { bottomAnchored: true })}
             <div class="panel-header">
                 <div class="inspector-title">
                     <span class="batch-inspector-char">${safeChar}</span>
-                    <span class="inspector-sub">${row.items.length > 1 ? `共 ${row.items.length} 個讀音（點擊可切換此處標音）` : '單一讀音'}</span>
+                    <span class="inspector-sub">${row.items.length > 1 ? `共${row.items.length}個讀音（點擊可切換此處標音）` : '單一讀音'}</span>
                 </div>
                 <div class="inspector-actions">
                     <button type="button" class="btn-outline" data-char-search="${safeChar}">查閱完整詞條</button>
-                    <button type="button" class="btn-outline" data-close-inspector="true">關閉</button>
+                    <button type="button" class="btn-outline" data-close-inspector="true">×</button>
                 </div>
             </div>
             <ul class="batch-reading-list">${readingsHtml}</ul>
@@ -2827,10 +3814,11 @@ function analyzeBatchRhymes(state) {
     return { groups, occToGroup };
 }
 
-function renderBatchRhymeSummary(analysis) {
+function renderBatchRhymeSummary(analysis, noAnim = false) {
     if (!analysis) return '';
+    const animCls = noAnim ? ' no-anim' : '';
     if (!analysis.groups.length) {
-        return `<div class="batch-rhyme-panel"><span class="batch-rhyme-empty">未檢出明顯重複韻群</span></div>`;
+        return `<div class="batch-rhyme-panel${animCls}"><span class="batch-rhyme-empty">未檢出韻群</span></div>`;
     }
 
     const groupsHtml = analysis.groups.map(g => {
@@ -2851,13 +3839,15 @@ function renderBatchRhymeSummary(analysis) {
             </div>`;
     }).join('');
 
+    const rhymeBox = buildResizableBoxAttrs('rhyme');
     return `
-        <div class="batch-rhyme-panel">
+        <div class="batch-rhyme-panel is-resizable-box${rhymeBox.cls}${animCls}" data-resizable-panel="rhyme"${rhymeBox.style}>
             <div class="panel-header">
-                <span class="batch-rhyme-sub">檢出<b>${analysis.groups.length}</b>組押韻（“詩/戰”表示該字音見於《詩經》或戰國韻例）</span>
+                <span class="batch-rhyme-sub">檢出<b>${analysis.groups.length}</b>組同韻母（“詩/戰”表示先秦韻例）</span>
                 <button type="button" class="btn-outline is-danger" data-rhyme-group-reset="true"${batchActiveRhymeKey ? '' : ' hidden'}>顯示全部韻群</button>
             </div>
             <div class="batch-rhyme-groups">${groupsHtml}</div>
+            ${renderResizeHandlesHtml('rhyme')}
         </div>`;
 }
 
@@ -2909,7 +3899,6 @@ function renderBatchPassageLines(state, rhymeAnalysis) {
 
 function renderBatchResults(text) {
     const resultsDiv = $('results');
-    syncLayoutWidth(false);
     const samePassage = Boolean(_batchState && _batchState.text === text);
     const prevBodyScrollTop = samePassage ? (resultsDiv.querySelector('.batch-passage-body')?.scrollTop || 0) : 0;
     if (!samePassage) _batchState = buildBatchState(text);
@@ -2925,6 +3914,9 @@ function renderBatchResults(text) {
     const foundChars = rows.filter(r => r.items.length > 0).length;
     const polyphoneChars = rows.filter(r => r.items.length > 1).length;
     const truncationNote = state.totalInputLen > BATCH_MAX_LENGTH ? `，已截取前${BATCH_MAX_LENGTH}字` : '';
+    const outputLimitNotice = state.totalInputLen > BATCH_MAX_LENGTH
+        ? `<p class="batch-limit-notice batch-output-limit">本次結果、複製與導出僅含前${BATCH_MAX_LENGTH}字（含標點與換行），其餘${state.totalInputLen - BATCH_MAX_LENGTH}字未處理</p>`
+        : '';
     const rhymeAnalysis = analyzeBatchRhymes(state);
     state.rhymeAnalysis = rhymeAnalysis;
 
@@ -2949,24 +3941,30 @@ function renderBatchResults(text) {
                 <button type="button" data-batch-copy="tsv" title="複製為TSV格式">複製TSV</button>
                 <button type="button" data-batch-export="true" title="導出段落注音為圖片">📷 導出</button>
             </div>
+            ${outputLimitNotice}
         </div>`;
 
+    const inspectorHtml = renderBatchInspector(state);
+    const passageBox = buildResizableBoxAttrs('passage');
+    const animCls = samePassage ? ' no-anim' : '';
     const bodyHtml = `
-        <div id="batchRhymeSlot">${renderBatchRhymeSummary(rhymeAnalysis)}</div>
-        <div id="batchInspectorSlot">${renderBatchInspector(state)}</div>
-        <div class="batch-passage-card" data-char="批量標音">
+        <div id="batchRhymeSlot">${renderBatchRhymeSummary(rhymeAnalysis, samePassage)}</div>
+        <div class="batch-passage-card is-resizable-box${passageBox.cls}${animCls}" data-resizable-panel="passage" data-char="批量標音"${passageBox.style}>
             <div class="panel-header batch-passage-hint">
-                <span>點擊漢字可預覽釋義並高亮全篇同韻/同諧聲域字${polyphoneChars > 0 ? `；虛線標記為多音字${polyphoneChars}處，點擊可切換讀音` : ''}</span>
+                <span>點字可預覽釋義並高亮全篇同韻/同諧聲域字${polyphoneChars > 0 ? `；虛線為多音字${polyphoneChars}處，點擊可切換讀音` : ''}</span>
             </div>
             <div class="batch-passage-body">${renderBatchPassageLines(state, rhymeAnalysis)}</div>
+            ${renderResizeHandlesHtml('passage')}
         </div>`;
 
     resultsDiv.innerHTML = `
-        <div class="batch-container">
+        <div class="batch-container${inspectorHtml ? ' has-inspector' : ''}">
             ${toolbarHtml}
             ${bodyHtml}
-            <p class="batch-summary">共${totalChars}字，${foundChars}字有擬音，${totalChars - foundChars}字未收錄${truncationNote}</p>
+            <p class="batch-summary">共${totalChars}字，${foundChars}字有擬音，${totalChars - foundChars}字未收錄${totalChars > foundChars ? '（僅收傳世繁體字頭）' : ''}${truncationNote}</p>
+            <div id="batchInspectorSlot" class="batch-inspector-drawer"${inspectorHtml ? '' : ' hidden'}>${inspectorHtml}</div>
         </div>`;
+    if (inspectorHtml) syncBatchInspectorPadding();
     if (prevBodyScrollTop) {
         const nextBody = resultsDiv.querySelector('.batch-passage-body');
         if (nextBody) nextBody.scrollTop = prevBodyScrollTop;
@@ -2983,7 +3981,7 @@ function setupEventListeners() {
             (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
         if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping) {
             e.preventDefault();
-            getActiveInput()?.focus();
+            (activePageView === 'syllable' ? $('syllableSearchInput') : getActiveInput())?.focus();
         } else if (e.key === 'Escape' && !e.isComposing && (!isTyping || (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) && !t.value)) {
             if (activePageView === 'dict' && currentMode === 'batch' && _batchState?.activeOcc != null) {
                 toggleBatchOcc(_batchState.activeOcc);
@@ -3002,8 +4000,7 @@ function setupEventListeners() {
 
     $('syllableTableBtn')?.addEventListener('click', () => {
         if (activePageView === 'syllable') {
-            if (currentQuery || hasActiveFilters()) searchDict(true);
-            else resetToWelcome(false);
+            returnToDictionaryView();
         } else {
             openSyllableTableView(true);
         }
@@ -3025,7 +4022,10 @@ function setupEventListeners() {
             const val = pill.dataset.filterVal;
             if (!set || !val) return;
             if (set.has(val)) set.delete(val);
-            else set.add(val);
+            else {
+                set.add(val);
+                if (pill.dataset.filterDim === 'att' && extraLoadFailed && !extraLoaded) extraLoadFailed = false;
+            }
             renderPhonologyFilterPanel();
             searchDict(false);
         }
@@ -3055,6 +4055,10 @@ function setupEventListeners() {
         applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', true);
     });
 
+    $('checkUpdateBtn')?.addEventListener('click', () => checkForUpdates());
+    $('reloadBtn')?.addEventListener('click', () => location.reload());
+    syncUpdateButton();
+
     $('fillSampleBtn')?.addEventListener('click', () => applyModeSample());
     $('clearSearchBtn')?.addEventListener('click', () => clearSearchInputOnly(true));
 
@@ -3070,7 +4074,6 @@ function setupEventListeners() {
                 if (requireMod) e.preventDefault();
                 triggerUserSearch();
             } else if (e.key === 'Escape' && !requireMod && el.value) {
-                // 批量框內容可能很長，Esc 不清空，只能用 ✕ 按鈕清空。
                 e.preventDefault();
                 clearSearchInputOnly(true);
             }
@@ -3080,38 +4083,43 @@ function setupEventListeners() {
         if (e.currentTarget.dataset.action === 'retry') initDictionary();
         else triggerUserSearch();
     });
-    document.querySelectorAll('input[name="searchMode"]').forEach(input => {
-        input.addEventListener('change', () => {
-            const prevMode = lastSelectedMode;
-            const nextMode = getSelectedMode();
-            lastSelectedMode = nextMode;
-            if (isSampleQuery) {
-                isSampleQuery = false;
-                const prevInput = prevMode === 'batch' ? batchInput : searchInput;
-                if (prevInput) prevInput.value = '';
-                syncSearchModeUI();
-                return;
+    document.querySelector('.search-options')?.addEventListener('change', e => {
+        if (e.target?.name !== 'searchMode') return;
+        const prevMode = lastSelectedMode;
+        const nextMode = getSelectedMode();
+        const shouldClear = isSampleQuery || prevMode !== nextMode;
+        lastSelectedMode = nextMode;
+        if (isSampleQuery) {
+            isSampleQuery = false;
+            const prevInput = prevMode === 'batch' ? batchInput : searchInput;
+            if (prevInput) prevInput.value = '';
+        } else if (prevMode !== nextMode) {
+            if (nextMode === 'batch' && !batchInput?.value.trim() && searchInput?.value.trim()) {
+                if (batchInput) batchInput.value = searchInput.value;
+            } else if (prevMode === 'batch' && !searchInput?.value.trim() && batchInput?.value.trim()) {
+                const singleLine = cleanSpaces(batchInput.value);
+                if (singleLine.length <= 100 && searchInput) searchInput.value = singleLine;
             }
-            if (prevMode !== nextMode) {
-                if (nextMode === 'batch' && !batchInput?.value.trim() && searchInput?.value.trim()) {
-                    if (batchInput) batchInput.value = searchInput.value;
-                } else if (prevMode === 'batch' && !searchInput?.value.trim() && batchInput?.value.trim()) {
-                    const singleLine = cleanSpaces(batchInput.value);
-                    if (singleLine.length <= 100 && searchInput) searchInput.value = singleLine;
-                }
-            }
-            syncSearchModeUI();
-        });
+        }
+        syncSearchModeUI();
+        if (nextMode === 'meaning' && dictionaryReady && !extraLoaded && !extraLoadFailed) {
+            ensureExtraLoaded({ silent: true });
+        }
+        if (shouldClear) clearStaleSearchResults();
     });
     syncSearchModeUI();
 
-    $('reloadBtn')?.addEventListener('click', () => location.reload());
     $('dismissUpdateBtn')?.addEventListener('click', () => {
         const bar = $('updateBar');
         if (bar) bar.hidden = true;
     });
 
     resultsEl?.addEventListener('click', handleResultsClick);
+    resultsEl?.addEventListener('change', e => {
+        if (!(e.target instanceof HTMLSelectElement)) return;
+        if ('pageSize' in e.target.dataset) changePageSize(e.target.value);
+        else if ('sortSelect' in e.target.dataset) changeSort(e.target.value);
+    });
     resultsEl?.addEventListener('keydown', e => {
         if ((e.key !== 'Enter' && e.key !== ' ') || !(e.target instanceof Element)) return;
         const sylCell = e.target.closest('.syl-cell[data-syl-cell]');
@@ -3132,6 +4140,80 @@ function setupEventListeners() {
                 parseInt(readingItem.dataset.selectReading, 10) || 0
             );
         }
+    });
+
+    const resetBatchBoxSize = (key, panel) => {
+        if (!panel || !(key in batchBoxHeights)) return;
+        batchBoxHeights[key] = null;
+        panel.classList.add('no-anim');
+        panel.style.height = '';
+        panel.classList.remove('is-user-sized');
+        if (key === 'inspector') syncBatchInspectorPadding();
+    };
+
+    resultsEl?.addEventListener('pointerdown', e => {
+        if (e.button && e.pointerType === 'mouse') return;
+        const handle = e.target instanceof Element && e.target.hasAttribute('data-resize-box')
+            ? e.target
+            : null;
+        if (!handle) return;
+        const key = handle.dataset.resizeBox;
+        const panel = handle.closest('[data-resizable-panel]');
+        if (!panel || !(key in batchBoxHeights)) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        const now = performance.now();
+        if (handle._lastTapTs && now - handle._lastTapTs < 320 &&
+            Math.hypot(e.clientX - (handle._lastTapX || 0), e.clientY - (handle._lastTapY || 0)) < 12) {
+            handle._lastTapTs = 0;
+            resetBatchBoxSize(key, panel);
+            return;
+        }
+        handle._lastTapTs = now;
+        handle._lastTapX = e.clientX;
+        handle._lastTapY = e.clientY;
+        const startY = e.clientY;
+        const startH = panel.getBoundingClientRect().height;
+        const bottomAnchored = key === 'inspector';
+        const minH = key === 'rhyme' ? 84 : (bottomAnchored ? 124 : 136);
+        const maxH = Math.max(minH + 40, Math.round(window.innerHeight * (key === 'rhyme' ? 0.72 : bottomAnchored ? 0.78 : 0.85)));
+
+        try { handle.setPointerCapture(e.pointerId); } catch (_err) {}
+        document.body.classList.add('is-resizing-box');
+        panel.classList.add('is-resizing');
+
+        const onMove = ev => {
+            if (ev.pointerId !== e.pointerId) return;
+            const dy = ev.clientY - startY;
+            const nextH = Math.min(maxH, Math.max(minH, Math.round(bottomAnchored ? startH - dy : startH + dy)));
+            batchBoxHeights[key] = nextH;
+            panel.style.height = `${nextH}px`;
+            panel.classList.add('is-user-sized');
+            if (bottomAnchored) syncBatchInspectorPadding();
+        };
+        const cleanup = ev => {
+            if (ev.pointerId !== e.pointerId) return;
+            handle.removeEventListener('pointermove', onMove);
+            handle.removeEventListener('pointerup', cleanup);
+            handle.removeEventListener('pointercancel', cleanup);
+            try { handle.releasePointerCapture(e.pointerId); } catch (_err) {}
+            document.body.classList.remove('is-resizing-box');
+            panel.classList.remove('is-resizing');
+        };
+        handle.addEventListener('pointermove', onMove);
+        handle.addEventListener('pointerup', cleanup);
+        handle.addEventListener('pointercancel', cleanup);
+    });
+
+    resultsEl?.addEventListener('dblclick', e => {
+        const handle = e.target instanceof Element && e.target.hasAttribute('data-resize-box')
+            ? e.target
+            : null;
+        if (!handle) return;
+        e.preventDefault();
+        e.stopPropagation();
+        resetBatchBoxSize(handle.dataset.resizeBox, handle.closest('[data-resizable-panel]'));
     });
 
     const historyEl = $('searchHistory');
@@ -3166,14 +4248,16 @@ renderWelcomePage();
 initDictionary();
 
 if ('serviceWorker' in navigator) {
-    if (['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)) {
+    if (IS_LOCALHOST) {
         navigator.serviceWorker.getRegistrations()
             .then(regs => Promise.all(regs.map(r => r.unregister())))
             .catch(() => {});
     } else {
         window.addEventListener('load', () => {
             let hadController = !!navigator.serviceWorker.controller;
-            navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
+            navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' })
+                .then(reg => { swRegistration = reg; })
+                .catch(() => {});
             navigator.serviceWorker.addEventListener('controllerchange', () => {
                 if (hadController) showUpdateNotification('page');
                 hadController = true;

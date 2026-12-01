@@ -23,12 +23,11 @@
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📜</text></svg>">
     <link rel="apple-touch-icon" href="icons/icon-192.png">
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@hanzi.pro/webfonts-shanggu-serif-tc@0.1.0/swap.css" media="print" onload="this.media='all'" crossorigin="anonymous">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@hanzi.pro/webfonts-shanggu-serif-tc@0.1.0/swap.css" media="print" onload="this.media='all'" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.href='https://unpkg.com/@hanzi.pro/webfonts-shanggu-serif-tc@0.1.0/swap.css';}" crossorigin="anonymous">
     <noscript>
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@hanzi.pro/webfonts-shanggu-serif-tc@0.1.0/swap.css" crossorigin="anonymous">
     </noscript>
     <script>
-        // 首屏前確定主題，避免閃爍；styles.css 只按 data-theme 切換深淺色。
         (function () {
             var t = null;
             try { t = localStorage.getItem('pboc-theme'); } catch (e) {}
@@ -53,11 +52,19 @@
                 <span>音節總表</span>
             </button>
         </div>
-        <button id="themeToggle" class="theme-toggle-btn" type="button" title="切換明暗主題">
-            <svg id="themeIconMoon" class="theme-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7z"/></svg>
-            <svg id="themeIconSun" class="theme-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" hidden><circle cx="8" cy="8" r="3"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
-            <span id="themeLabel">深色</span>
-        </button>
+        <div class="top-bar-actions">
+            <button id="checkUpdateBtn" class="theme-toggle-btn update-btn" type="button"
+                    title="檢查並拉取頁面與字庫更新">
+                <svg class="update-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/><path d="M13.5 2.5v2.8h-2.8"/></svg>
+                <span>檢查更新</span>
+                <span id="updateDot" class="update-dot" hidden aria-hidden="true"></span>
+            </button>
+            <button id="themeToggle" class="theme-toggle-btn" type="button" title="切換明暗主題">
+                <svg id="themeIconMoon" class="theme-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7z"/></svg>
+                <svg id="themeIconSun" class="theme-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" hidden><circle cx="8" cy="8" r="3"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
+                <span id="themeLabel">深色</span>
+            </button>
+        </div>
     </nav>
 
     <header class="page-header">
@@ -80,6 +87,7 @@
                       autocomplete="off" spellcheck="false"
                       placeholder="正在加載字庫…"></textarea>
             <div class="search-box-actions">
+                <kbd class="search-kbd-hint" title="按 / 快速回到搜索框">/</kbd>
                 <button id="fillSampleBtn" class="sample-fill-btn" type="button" disabled title="填入當前模式示例並查詢">示例</button>
                 <button id="clearSearchBtn" class="clear-search-btn" type="button" hidden title="清空輸入 (Esc)">✕</button>
                 <button id="searchBtn" type="button">查詢</button>
@@ -90,6 +98,7 @@
             <span id="batchCharCount">0 / 5000 字</span>
             <span>Ctrl+Enter 查詢</span>
         </div>
+        <p id="batchLimitNotice" class="batch-limit-notice" hidden></p>
         <div class="search-controls-row">
             <div class="search-options">
                 <label class="radio-label">
@@ -120,6 +129,7 @@
                 <span class="filter-trigger-caret">▾</span>
             </button>
         </div>
+        <p id="searchModeHelp" class="search-mode-help"></p>
     </section>
 
     <section id="phonologyFilterPanel" class="phonology-filter-panel" hidden></section>
