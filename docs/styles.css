@@ -48,7 +48,7 @@ input, textarea, button, select { font-family: inherit; }
 .insp-phonetic, .insp-pinyin, .batch-reading-domain, .batch-sense-num, .batch-note-tag,
 .filter-count-badge,
 .syllable-grid-table thead tr:nth-child(2) th, .syl-row-rime, .syl-row-med,
-.syl-ipa-pill, .syl-insp-domain,
+.syl-ipa-pill,
 .rhyme-group-formula, .rhyme-word-item small, .rhyme-sup-tag {
     font-family: var(--font-mono);
 }
@@ -1144,7 +1144,7 @@ body.is-resizing-box { user-select: none; }
 .filter-groups-body { display: flex; flex-direction: column; gap: 6px; }
 .filter-group-row { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: baseline; gap: 8px; }
 .filter-group-label { font-size: 12px; font-weight: 600; color: var(--ink-faint); letter-spacing: 0.05em; white-space: nowrap; }
-.filter-pills-wrap, .syl-insp-chars { display: flex; flex-wrap: wrap; gap: 5px; }
+.filter-pills-wrap { display: flex; flex-wrap: wrap; gap: 5px; }
 
 .filter-pill {
     padding: 2px 8px;
@@ -1283,27 +1283,28 @@ body.is-resizing-box { user-select: none; }
 .syl-ipa-pill.is-hit { padding: 0 2px; }
 .syl-ipa-pill small { opacity: 0.75; margin-left: 1px; }
 
-.syllable-inspector-body { display: flex; flex-direction: column; gap: 8px; }
+.syllable-inspector-body { display: flex; flex-direction: column; gap: 8px; max-height: min(48vh, 460px); overflow-y: auto; }
 .syl-insp-group { border: 1px solid var(--border-light); border-radius: var(--r-xs); padding: 6px 10px; background: var(--paper); }
 .syl-insp-group-header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
 .syl-insp-tone-badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 2px; background: var(--paper-inset); }
 .syl-insp-group-header .insp-phonetic { font-weight: 700; }
 .syl-insp-lookup-btn { margin-left: auto; padding: 2px 8px; font-size: 11.5px; border-radius: 2px; }
+.syl-insp-chars { display: flex; flex-direction: column; gap: 5px; }
 .syl-insp-char-card {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 3px 8px;
+    width: 100%;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 6px 10px;
     background: var(--paper-card);
     border: 1px solid var(--border-light);
     color: var(--ink);
     text-align: left;
-    max-width: 260px;
+    white-space: normal;
 }
+.syl-insp-char-card:active { transform: none; }
+.syl-insp-head { display: flex; align-items: baseline; gap: 7px; flex-shrink: 0; min-width: 82px; padding-top: 1px; }
 .syl-insp-char { font-size: 19px; font-weight: 700; line-height: 1; }
-.syl-insp-meta { display: flex; flex-direction: column; min-width: 0; }
-.syl-insp-domain { font-size: 10.5px; color: var(--gold); }
-.syl-insp-meaning { font-size: 11.5px; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* --- Accessibility & Responsive --- */
 @media (prefers-reduced-motion: reduce) {
@@ -1337,9 +1338,9 @@ body.is-resizing-box { user-select: none; }
     #extraStatus { bottom: 14px; left: 10px; font-size: 11.5px; padding: 5px 10px; }
 
     .result-card { margin-bottom: 10px; }
-    .char-banner { padding: 10px 12px; gap: 10px; align-items: flex-start; flex-wrap: nowrap; }
+    .char-banner { padding: 10px 12px; gap: 10px; flex-wrap: nowrap; }
     .char-phonetics { flex: 1 1 0; }
-    .export-btn { margin-left: 0; padding: 2px 7px; font-size: 11px; align-self: flex-start; }
+    .export-btn { margin-left: 0; padding: 2px 7px; font-size: 11px; }
     .card-body { padding: 10px 13px; }
     .meanings-list li { line-height: 1.68; gap: 7px; margin-bottom: 4px; }
     .text-block { padding: 6px 9px; font-size: 12.5px; line-height: 1.68; }
@@ -1371,8 +1372,8 @@ body.is-resizing-box { user-select: none; }
         padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
     }
     .batch-inspector-drawer .batch-reading-list { max-height: 32vh; }
-    .batch-reading-item { flex-direction: column; gap: 5px; padding: 6px 9px; }
-    .batch-reading-head { min-width: 0; }
+    .batch-reading-item, .syl-insp-char-card { flex-direction: column; gap: 5px; padding: 6px 9px; }
+    .batch-reading-head, .syl-insp-head { min-width: 0; }
     .batch-reading-meaning { flex: 1 1 auto; }
     .filter-group-row { grid-template-columns: 1fr; gap: 3px; }
     .syllable-header-card { padding: 9px 11px; margin-bottom: 6px; }

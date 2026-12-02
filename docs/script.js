@@ -3114,13 +3114,12 @@ function renderSyllableInspector(cell) {
         const toneCls = TONE_CLASSES[sg.tone] || 'tone-ping';
         const charsHtml = sg.items.map(it => {
             const safeZ = escapeHtml(it.z);
-            const firstMeaning = clipText(cleanSpaces(it.d?.[1]?.[0] || it.n), 58);
             return `<button type="button" class="syl-insp-char-card" data-char-search="${safeZ}" title="查閱“${safeZ}”完整條目">
-                <span class="syl-insp-char ${toneCls}">${safeZ}</span>
-                <span class="syl-insp-meta">
-                    ${it.a ? `<span class="syl-insp-domain">${escapeHtml(it.a)}</span>` : ''}
-                    ${firstMeaning ? `<span class="syl-insp-meaning">${escapeHtml(firstMeaning)}</span>` : ''}
+                <span class="syl-insp-head">
+                    <span class="syl-insp-char ${toneCls}">${safeZ}</span>
+                    ${it.a ? `<span class="batch-reading-domain">${escapeHtml(it.a)}</span>` : ''}
                 </span>
+                <span class="batch-reading-meaning">${renderBatchReadingMeanings(it, { showRetryBtn: false })}</span>
             </button>`;
         }).join('');
         return `
@@ -3582,7 +3581,7 @@ function extractSenseGloss(rawSense) {
     return extractSingleSenseGloss(s);
 }
 
-function renderBatchReadingMeanings(it) {
+function renderBatchReadingMeanings(it, { showRetryBtn = true } = {}) {
     const plainOpts = { highlight: false, linkBraces: false };
     const senses = it.d?.[1] || [];
     const meta = it.d?.[0] ? `<span class="batch-sense-meta">（${formatRichText(it.d[0], plainOpts)}）</span>` : '';
@@ -3606,9 +3605,12 @@ function renderBatchReadingMeanings(it) {
         }
     }
     if (!extraLoaded) {
-        return extraLoadFailed
-            ? `<span class="batch-sense-empty is-failed">釋義加載失敗 <button type="button" class="btn-outline" data-retry-extra="true">重試</button></span>`
-            : `<span class="batch-sense-empty">正在加載釋義…</span>`;
+        if (extraLoadFailed) {
+            return showRetryBtn
+                ? `<span class="batch-sense-empty is-failed">釋義加載失敗 <button type="button" class="btn-outline" data-retry-extra="true">重試</button></span>`
+                : `<span class="batch-sense-empty is-failed">釋義加載失敗</span>`;
+        }
+        return `<span class="batch-sense-empty">正在加載釋義…</span>`;
     }
     return `<span class="batch-sense-empty">暫無釋義</span>`;
 }
