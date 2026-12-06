@@ -306,6 +306,9 @@ function applyTheme(theme, persist = false) {
         writeStorage(THEME_STORAGE_KEY, nextTheme);
     }
     document.documentElement.dataset.theme = nextTheme;
+    document.querySelectorAll('meta[name="color-scheme"]').forEach(meta => {
+        meta.setAttribute('content', isDark ? 'dark' : 'only light');
+    });
     $('themeIconMoon')?.toggleAttribute('hidden', isDark);
     $('themeIconSun')?.toggleAttribute('hidden', !isDark);
     if ($('themeLabel')) $('themeLabel').textContent = isDark ? '淺色' : '深色';
@@ -1139,7 +1142,11 @@ async function checkDictionaryCacheRefresh(source) {
 function formatUpdateError(error) {
     if (!error) return '未知錯誤';
     if (error.name === 'AbortError') return '請求超時，請檢查網絡連接';
-    if (error instanceof TypeError) return '網絡連接失敗，請確認已連網後重試';
+    if (error instanceof TypeError) {
+        return navigator.onLine === false
+            ? '目前處於離線狀態，請連網後重試'
+            : '網絡連接失敗，請確認已連網後重試';
+    }
     return error.message || String(error);
 }
 
@@ -1208,7 +1215,6 @@ async function reloadWithPageUpdate() {
 }
 
 async function pullShellUpdate(onProgress = () => {}) {
-    if (navigator.onLine === false) throw new Error('目前處於離線狀態，無法獲取頁面更新');
     const markPageUpdated = message => {
         showUpdateNotification('page', { forceShow: true });
         return { updated: true, message };
@@ -1272,7 +1278,6 @@ async function pullShellUpdate(onProgress = () => {}) {
 }
 
 async function pullDictionaryUpdate(onProgress = () => {}) {
-    if (navigator.onLine === false) throw new Error('目前處於離線狀態，無法拉取字庫更新');
     if (dictionaryLoading) throw new Error('字庫正在初始化加載中，請稍候再試');
 
     if (!dictionaryReady) {

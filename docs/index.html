@@ -35,10 +35,12 @@
                 t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
             }
             document.documentElement.dataset.theme = t;
+            var cs = document.querySelector('meta[name="color-scheme"]');
+            if (cs) cs.setAttribute('content', t === 'dark' ? 'dark' : 'only light');
         })();
     </script>
-    <link rel="stylesheet" href="styles.css?v=ed511a0adc7d4f07">
-    <script src="script.js?v=7dc4f2456fbc32ff" defer></script>
+    <link rel="stylesheet" href="styles.css?v=bd7e61f261b20210">
+    <script src="script.js?v=7558f30e91923e44" defer></script>
 </head>
 <body>
     <nav class="top-bar">

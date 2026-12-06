@@ -1,5 +1,6 @@
 :root {
     color-scheme: light dark;
+    background-color: var(--paper);
     --font-han: "Shanggu Serif TC", "Songti SC", "STSong", "Noto Serif CJK SC", "PingFang TC", "SimSun", serif;
     --font-mono: "SF Mono", "Menlo", "Cascadia Mono", "DejaVu Sans Mono", "Consolas", "Segoe UI", monospace;
     --ink: #1c1a17;          --ink-soft: #4a4540;      --ink-faint: #8a837a;
@@ -20,7 +21,7 @@
     --shadow-card-hover:   0 2px 8px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.1);
 }
 
-:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="light"] { color-scheme: light; color-scheme: only light; }
 :root[data-theme="dark"] {
     color-scheme: dark;
     --ink: #e8e2d8;          --ink-soft: #b5ada2;      --ink-faint: #928b80;

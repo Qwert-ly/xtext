@@ -1,10 +1,10 @@
 const CACHE_PREFIX = 'pboc';
 // BEGIN GENERATED APP ASSETS (python xlsx2json.py --web-assets)
-const APP_VERSION = 'v19-87c1fdd6f01d3930';
+const APP_VERSION = 'v19-def431c3ef7c224d';
 const APP_ASSETS = {
-  "index.html": "044afeef9a557eef5207850d49931843cbd2116ad41ffe54db08d6ccec5582ff",
-  "styles.css": "ed511a0adc7d4f07b806c42abebcfe20670add0ac0621dd9f0d639e3b95a4428",
-  "script.js": "7dc4f2456fbc32ff51346553fc867c0e4d8cad46dfee8cfa61d7526733d0d359",
+  "index.html": "205e856f1a7082e9cfc83b0fe142b0ed6dbc19b48b9e0251c30dc577e894386d",
+  "styles.css": "bd7e61f261b202109ca0c3d89071ff4105a240ddbefeea328259a0ce1186b486",
+  "script.js": "7558f30e91923e44779f5a5502f4724422e1a31cbc5255d305a452fbfa7642db",
   "vendor/html-to-image.min.js": "8a724976a1594d38bedd545ffb8140ccb2ecd99deb76377719a9e6cdeec3ac1e",
   "manifest.webmanifest": "130c46a13a06844cd055743c4de4f1df12a00178f6146dbd33519220bdc90773",
   "icons/icon-192.png": "33e91782bdff2fedbea013f7d30d47d33376c45392e53b443a5a3f1ffef4f14c",
