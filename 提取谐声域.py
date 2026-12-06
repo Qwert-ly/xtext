@@ -1,72 +1,65 @@
+import re
 import pandas as pd
+
+INITIAL_TO_XSY = {
+    'p': 'P', 'pʰ': 'P', 'b': 'P',
+    'm': 'M', 'm̥': 'M',
+    't': 'T', 'st': 'T', 'tʰ': 'T', 'd': 'T',
+    'n': 'N', 'n̥': 'N',
+    'ts': 'TS', 'tsʰ': 'TS', 'dz': 'TS', 's': 'TS',
+    'l': 'L', 'l̥': 'L', 'sl': 'L', 'ml': 'L',
+    'r': 'R', 'r̥': 'R', 'C.r': 'R',
+    'j': 'J', 'j̊': 'J', 'kj': 'J', 'kʰj': 'J', 'mj': 'J', 'sj': 'J', 'hj': 'J',
+    'k': 'K', 'kʰ': 'K', 'g': 'K',
+    'ŋ': 'NG', 'ŋ̊': 'NG',
+    'h': 'H',
+    'ʔ': 'Q',
+    'w': 'W', 'ẘ': 'W', 'kw': 'W', 'kʰw': 'W', 'gw': 'W', 'ŋw': 'W', 'ŋ̊w': 'W', 'ʔw': 'W',
+}
+VOWEL_TO_XSY = {'a': 'A', 'ia': 'A', 'e': 'E', 'i': 'I', 'ə': 'Y', 'u': 'U', 'o': 'O'}
+CODA_TO_XSY = {
+    '': '', 'w': 'W', 'wk': 'W', 'p': 'P', 'ps': 'P',
+    'ŋ': 'NG', 'k': 'K', 'n': 'N', 'r': 'R', 's': 'T', 't': 'T', 'j': 'J', 'm': 'M',
+}
+VALID_MEDIALS = {'', 'r', 'ˤ', 'ˤr'}
+SYLLABLE_RE = re.compile(r'^([^aeiouə]+)(ia|[aeiouə])(.*)$')
 
 
 def parse(ipa):
-    声 = 'K'
-    元 = 'A'
-    尾 = ''
-    ipa = ipa.rstrip('ʔh')
-    if 'e' in ipa:
-        元 = 'E'
-    elif 'i'in ipa:
-        元 = 'I'
-    elif 'ə' in ipa:
-        元 = 'Y'
-    elif 'u' in ipa:
-        元 = 'U'
-    elif 'o' in ipa:
-        元 = 'O'
+    s = str(ipa or '').strip()
+    m = SYLLABLE_RE.match(s)
+    if not m:
+        return ''
+    onset, vowel, tail = m.groups()
 
-    if ipa.endswith(('wk', 'w')):
-        尾 = 'W'
-    elif ipa.endswith(('ps', 'p')):
-        尾 = 'P'
-    elif ipa.endswith('ŋ'):
-        尾 = 'NG'
-    elif ipa.endswith('k'):
-        尾 = 'K'
-    elif ipa.endswith('n'):
-        尾 = 'N'
-    elif ipa.endswith('r'):
-        尾 = 'R'
-    elif ipa.endswith(('s', 't')):
-        尾 = 'T'
-    elif ipa.endswith('j'):
-        尾 = 'J'
-    elif ipa.endswith('m'):
-        尾 = 'M'
+    r_prefix = next((p for p in ('C.r', 'r̥', 'r') if onset.startswith(p)), None)
+    if r_prefix:
+        initial = r_prefix
+        med = onset[len(r_prefix):]
+    else:
+        m2 = re.match(r'^(.+?)(ˤ?r?)$', onset)
+        if not m2:
+            return ''
+        initial, med = m2.groups()
 
-    if ipa.startswith(('l', 'sl', 'l̥', 'ml')):
-        声 = 'L'
-    elif ipa.startswith(('j', 'j̊', 'kj', 'kʰj', 'mj', 'sj', 'hj')):
-        声 = 'J'
-    elif ipa.startswith(('p', 'b')):
-        声 = 'P'
-    elif ipa.startswith(('m', 'm̥')):
-        声 = 'M'
-    elif ipa.startswith(('ts', 'dz', 's')):
-        声 = 'TS'
-    elif ipa.startswith(('t', 'd', 'st')):
-        声 = 'T'
-    elif ipa.startswith(('n', 'n̥')):
-        声 = 'N'
-    elif ipa.startswith(('r', 'r̥', 'C.r')):
-        声 = 'R'
-    elif ipa.startswith(('ŋ', 'ŋ̊')):
-        声 = 'NG'
-    elif ipa.startswith('h'):
-        声 = 'H'
-    elif ipa.startswith(('w', 'ẘ', 'kw', 'kʰw', 'gw', 'ŋw', 'ʔw')):
-        声 = 'W'
-    elif ipa.startswith('ʔ'):
-        声 = 'Q'
-    return 声+元+尾
+    if tail.endswith(('ʔ', 'h')):
+        coda = tail[:-1]
+    else:
+        coda = tail
+
+    声 = INITIAL_TO_XSY.get(initial)
+    元 = VOWEL_TO_XSY.get(vowel)
+    尾 = CODA_TO_XSY.get(coda)
+    if not 声 or not 元 or 尾 is None or med not in VALID_MEDIALS:
+        return ''
+    return 声 + 元 + 尾
 
 
-df_d = pd.read_excel('上古汉语音节表.xlsx', sheet_name='字典表', keep_default_na=False, engine='openpyxl')
-for idx, row in df_d.iterrows():
-    ipa = str(row.get('音', '')).strip()
-    xsy = parse(ipa)
-    df_d.at[idx, '諧聲域'] = xsy
+if __name__ == '__main__':
+    df_d = pd.read_excel('上古汉语音节表.xlsx', sheet_name='字典表', keep_default_na=False, engine='openpyxl')
+    for idx, row in df_d.iterrows():
+        ipa = str(row.get('音', '')).strip()
+        xsy = parse(ipa)
+        df_d.at[idx, '諧聲域'] = xsy
 
-df_d.to_excel('上古汉语音节表_輸出.xlsx', sheet_name='字典表', index=False, engine='openpyxl')
+    df_d.to_excel('上古汉语音节表_輸出.xlsx', sheet_name='字典表', index=False, engine='openpyxl')

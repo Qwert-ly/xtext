@@ -1,237 +1,232 @@
 const CACHE_PREFIX = 'pboc';
-const APP_VERSION = 'v16';
-const SHELL_CACHE = `${CACHE_PREFIX}-shell-${APP_VERSION}`;
-const STATIC_CACHE = `${CACHE_PREFIX}-static-${APP_VERSION}`;
-const FONT_CACHE = `${CACHE_PREFIX}-fonts-v2`;
-const MAX_FONT_CACHE_ENTRIES = 48;
-const DICT_CACHE_PREFIX = `${CACHE_PREFIX}-dict`;
-const LEGACY_CACHE_PREFIXES = ['nocm-', 'poc-'];
+// BEGIN GENERATED APP ASSETS (python xlsx2json.py --web-assets)
+const APP_VERSION = 'v19-39a58de44e9d128e';
+const APP_ASSETS = {
+  "index.html": "5e07179d6b3420452cb38a4a853eaf40d1107c919ae50bcccb0db83a95a9c588",
+  "styles.css": "f3c2504bda864c346139e12d02284ceca607fcb526ccc29b2dff23a8d0c9a95e",
+  "script.js": "17968dbd98501391badc5609798b790af60256104d65bba305a0c57673bc4c66",
+  "vendor/html-to-image.min.js": "8a724976a1594d38bedd545ffb8140ccb2ecd99deb76377719a9e6cdeec3ac1e",
+  "manifest.webmanifest": "130c46a13a06844cd055743c4de4f1df12a00178f6146dbd33519220bdc90773",
+  "icons/icon-192.png": "33e91782bdff2fedbea013f7d30d47d33376c45392e53b443a5a3f1ffef4f14c",
+  "icons/icon-512.png": "356765bb9f095a4bb1b3a289dd29e8dcfd508145f4f48b45d1a787d50a8ff28d",
+  "icons/icon-maskable-192.png": "8c807225d6c38b175914244d58aeb49bca0c4270aaf10af2a229341a6ac578f6",
+  "icons/icon-maskable-512.png": "8d882cfff36d49beda62e864f831ea69d2c3024ad4e9281f3e43c540022f1d0d"
+};
+// END GENERATED APP ASSETS
+const APP_CACHE = CACHE_PREFIX + '-app-' + APP_VERSION;
+const FONT_CACHE = CACHE_PREFIX + '-fonts-v2';
+const FONT_STYLE_CACHE = CACHE_PREFIX + '-font-css-v1';
+const MAX_FONT_CACHE_ENTRIES = 512;
+const FONT_LRU_THRESHOLD = 384;
+const DICT_CACHE_PREFIX = CACHE_PREFIX + '-dict';
 const REFRESH_TIMEOUT_MS = 15000;
-
+const EXTERNAL_CACHE_HOSTS = new Set(['cdn.jsdelivr.net', 'fastly.jsdelivr.net', 'unpkg.com']);
 const scopeUrl = new URL(self.registration.scope);
-const BASE_PATH = scopeUrl.pathname.endsWith('/') ? scopeUrl.pathname : `${scopeUrl.pathname}/`;
-const SHELL_URLS = [BASE_PATH, `${BASE_PATH}index.html`];
-const STATIC_URLS = [
-  `${BASE_PATH}styles.css`,
-  `${BASE_PATH}script.js`,
-  `${BASE_PATH}vendor/html-to-image.min.js`,
-  `${BASE_PATH}manifest.webmanifest`,
-  `${BASE_PATH}icons/icon-192.png`,
-  `${BASE_PATH}icons/icon-512.png`,
-  `${BASE_PATH}icons/icon-maskable-192.png`,
-  `${BASE_PATH}icons/icon-maskable-512.png`,
-];
+const BASE_PATH = scopeUrl.pathname.endsWith('/') ? scopeUrl.pathname : scopeUrl.pathname + '/';
+const READY_URL = new URL('__app_ready__', scopeUrl).href;
+let fontWriteQueue = Promise.resolve();
 
-const EXTERNAL_CACHE_HOSTS = new Set([
-  'cdn.jsdelivr.net',
-  'fastly.jsdelivr.net',
-  'unpkg.com',
-]);
-
-async function trimCache(cache, maxEntries) {
-  const keys = await cache.keys();
-  if (keys.length <= maxEntries) return;
-  const excess = keys.slice(0, keys.length - maxEntries);
-  await Promise.all(excess.map(k => cache.delete(k)));
+function assetUrl(name, hash = APP_ASSETS[name]) {
+  const url = new URL(name, scopeUrl);
+  url.searchParams.set('v', hash.slice(0, 16));
+  return url.href;
 }
 
-async function putIfCacheable(cacheName, request, response) {
-  if (response && response.ok && response.type !== 'opaque') {
-    try {
-      const cache = await caches.open(cacheName);
-      await cache.put(request, response.clone());
-      if (cacheName === FONT_CACHE) {
-        await trimCache(cache, MAX_FONT_CACHE_ENTRIES);
-      }
-    } catch (error) {
-      console.warn('無法保存頁面緩存:', error);
-    }
-  }
-  return response;
+async function digestHex(bytes) {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function staleWhileRevalidate(event, cacheName = STATIC_CACHE) {
-  const { request } = event;
-  const isNavigation = request.mode === 'navigate';
-  const cacheKey = isNavigation ? `${BASE_PATH}index.html` : request;
-  let cached;
+async function fetchVerifiedAsset(name) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS);
   try {
-    const cache = await caches.open(cacheName);
-    cached = await cache.match(cacheKey);
-  } catch (_error) {}
-  const networkPromise = fetch(request, isNavigation ? { cache: 'no-cache' } : undefined)
-    .then(response => putIfCacheable(cacheName, cacheKey, response))
-    .catch(() => null);
-
-  if (cached) {
-    event.waitUntil(networkPromise.then(() => undefined, () => undefined));
-    return cached;
+    const response = await fetch(new Request(assetUrl(name), { cache: 'reload' }), { signal: controller.signal });
+    if (!response.ok || await digestHex(await response.clone().arrayBuffer()) !== APP_ASSETS[name]) {
+      throw new Error('頁面更新尚未完整發佈，請稍後重試');
+    }
+    return response;
+  } finally {
+    clearTimeout(timer);
   }
-
-  const fresh = await networkPromise;
-  return fresh || Response.error();
 }
 
-async function cacheFirst(request, cacheName = STATIC_CACHE) {
-  const cache = await caches.open(cacheName);
-  const cached = await cache.match(request);
+async function installAppSnapshot() {
+  const cache = await caches.open(APP_CACHE);
+  if (await cache.match(READY_URL) && (await Promise.all(Object.keys(APP_ASSETS).map(name => cache.match(assetUrl(name))))).every(Boolean)) return;
+  try {
+    const files = await Promise.all(Object.keys(APP_ASSETS).map(async name => [name, await fetchVerifiedAsset(name)]));
+    await Promise.all(files.map(([name, response]) => cache.put(assetUrl(name), response)));
+    // A complete verified snapshot is published only by writing this final marker.
+    await cache.put(READY_URL, Response.json({ version: APP_VERSION }));
+  } catch (error) {
+    await caches.delete(APP_CACHE);
+    throw error;
+  }
+}
+
+async function appAsset(request, name) {
+  const url = new URL(request.url);
+  const revision = url.searchParams.get('v');
+  if (revision && revision !== APP_ASSETS[name].slice(0, 16)) {
+    // An older open document may still request its revision after an explicit update.
+    for (const cacheName of await caches.keys()) {
+      if (!cacheName.startsWith(CACHE_PREFIX + '-app-')) continue;
+      const cache = await caches.open(cacheName);
+      const cached = await cache.match(request);
+      if (cached && await cache.match(READY_URL)) return cached;
+    }
+    return Response.error();
+  }
+  const cache = await caches.open(APP_CACHE);
+  const cached = await cache.match(assetUrl(name));
   if (cached) return cached;
-  const response = await fetch(request);
-  await putIfCacheable(cacheName, request, response);
+  const response = await fetchVerifiedAsset(name);
+  await cache.put(assetUrl(name), response.clone());
   return response;
+}
+
+async function refreshShellCaches() {
+  // Never overwrite the live snapshot with independently refreshed files.
+  const cache = await caches.open(APP_CACHE);
+  const missing = [];
+  for (const name of Object.keys(APP_ASSETS)) {
+    if (!(await cache.match(assetUrl(name)))) missing.push(name);
+  }
+  if (!missing.length) {
+    if (!(await cache.match(READY_URL))) {
+      await cache.put(READY_URL, Response.json({ version: APP_VERSION }));
+    }
+    return { ok: true, version: APP_VERSION, changed: false, changedCount: 0 };
+  }
+  const files = await Promise.all(missing.map(async name => [name, await fetchVerifiedAsset(name)]));
+  await Promise.all(files.map(([name, response]) => cache.put(assetUrl(name), response)));
+  if (!(await cache.match(READY_URL))) {
+    await cache.put(READY_URL, Response.json({ version: APP_VERSION }));
+  }
+  return { ok: true, version: APP_VERSION, changed: true, changedCount: files.length };
 }
 
 function isFontAsset(url) {
   return /\.(?:woff2?|ttf|otf)$/i.test(url.pathname);
 }
 
-function isStaticAsset(url) {
-  return /\.(?:css|js|webmanifest|png|svg|ico)$/i.test(url.pathname);
+function queueFontWrite(action) {
+  const task = fontWriteQueue.then(action);
+  fontWriteQueue = task.catch(() => {});
+  return task;
 }
 
-function freshRequests(urls) {
-  return urls.map(url => new Request(url, { cache: 'reload' }));
+async function storeFont(request, response) {
+  return queueFontWrite(async () => {
+    const cache = await caches.open(FONT_CACHE);
+    // Cache.put keeps insertion order for existing keys; delete first to mark a hit recent.
+    await cache.delete(request);
+    await cache.put(request, response);
+    const keys = await cache.keys();
+    for (const key of keys.slice(0, Math.max(0, keys.length - MAX_FONT_CACHE_ENTRIES))) await cache.delete(key);
+  });
 }
 
-async function fetchFreshWithTimeout(url, timeoutMs = REFRESH_TIMEOUT_MS) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(new Request(url, { cache: 'reload' }), { signal: controller.signal });
-    if (!response.ok) throw new Error(`拉取 ${url} 失敗：${response.status}`);
-    const body = await response.clone().arrayBuffer();
-    return { response, body };
-  } catch (error) {
-    if (error && error.name === 'AbortError') throw new Error('頁面資源拉取超時，請檢查網絡連線');
-    throw error;
-  } finally {
-    clearTimeout(timer);
+async function touchFont(request) {
+  return queueFontWrite(async () => {
+    const cache = await caches.open(FONT_CACHE);
+    const keys = await cache.keys();
+    if (keys.length < FONT_LRU_THRESHOLD) return;
+    const idx = keys.findIndex(k => k.url === request.url);
+    if (idx < 0 || idx >= keys.length - Math.floor(MAX_FONT_CACHE_ENTRIES / 2)) return;
+    const current = await cache.match(request);
+    if (!current) return;
+    const copy = new Response(await current.arrayBuffer(), {
+      status: current.status,
+      statusText: current.statusText,
+      headers: current.headers,
+    });
+    await cache.delete(request);
+    await cache.put(request, copy);
+  });
+}
+
+async function fontResource(event, styleSheet = false) {
+  const request = event.request;
+  const cache = await caches.open(styleSheet ? FONT_STYLE_CACHE : FONT_CACHE);
+  let cached = await cache.match(request);
+  if (!cached && styleSheet && await caches.has(FONT_CACHE)) {
+    const legacy = await caches.open(FONT_CACHE);
+    cached = await legacy.match(request);
+    if (cached) {
+      await cache.put(request, cached.clone());
+      await legacy.delete(request);
+    }
   }
-}
-
-function buffersDiffer(a, b) {
-  if (!a || !b || a.byteLength !== b.byteLength) return true;
-  const va = new Uint8Array(a);
-  const vb = new Uint8Array(b);
-  for (let i = 0; i < va.length; i++) {
-    if (va[i] !== vb[i]) return true;
+  if (cached) {
+    if (!styleSheet) event.waitUntil(touchFont(request).catch(error => console.warn('字體快取更新失敗:', error)));
+    return cached;
   }
-  return false;
-}
-
-async function refreshShellCaches() {
-  const targets = [
-    ...SHELL_URLS.map(url => ({ cacheName: SHELL_CACHE, url })),
-    ...STATIC_URLS.map(url => ({ cacheName: STATIC_CACHE, url })),
-  ];
-  const fetched = await Promise.all(targets.map(async target => {
-    const { response, body } = await fetchFreshWithTimeout(target.url);
-    return { ...target, response, body };
-  }));
-
-  const cacheMap = new Map();
-  const openCache = name => {
-    if (!cacheMap.has(name)) cacheMap.set(name, caches.open(name));
-    return cacheMap.get(name);
-  };
-
-  let changedCount = 0;
-  for (const item of fetched) {
-    const cache = await openCache(item.cacheName);
-    const prev = await cache.match(item.url);
-    const prevBody = prev ? await prev.clone().arrayBuffer().catch(() => null) : null;
-    if (buffersDiffer(prevBody, item.body)) changedCount++;
+  const response = await fetch(request);
+  if (response.ok && response.type !== 'opaque') {
+    try {
+      if (styleSheet) await cache.put(request, response.clone());
+      else await storeFont(request, response.clone());
+    } catch (error) { console.warn('無法保存字體快取:', error); }
   }
-
-  await Promise.all(fetched.map(async item => {
-    const cache = await openCache(item.cacheName);
-    await cache.put(item.url, item.response.clone());
-  }));
-
-  return {
-    ok: true,
-    version: APP_VERSION,
-    changed: changedCount > 0,
-    changedCount,
-  };
+  return response;
 }
 
 self.addEventListener('message', event => {
-  const type = event.data?.type;
   const port = event.ports?.[0];
-  const reply = payload => {
-    if (port) port.postMessage(payload);
-  };
-
-  if (type === 'GET_APP_INFO') {
-    reply({ ok: true, version: APP_VERSION });
-    return;
-  }
-
-  if (type === 'SKIP_WAITING') {
-    self.skipWaiting();
+  const reply = value => port?.postMessage(value);
+  if (event.data?.type === 'GET_APP_INFO') reply({ ok: true, version: APP_VERSION });
+  else if (event.data?.type === 'SKIP_WAITING') {
+    event.waitUntil(self.skipWaiting());
     reply({ ok: true });
-    return;
-  }
-
-  if (type === 'REFRESH_SHELL') {
-    event.waitUntil(
-      refreshShellCaches()
-        .then(result => reply(result))
-        .catch(error => reply({ ok: false, error: error?.message || '頁面緩存更新失敗' }))
-    );
+  } else if (event.data?.type === 'REFRESH_SHELL') {
+    event.waitUntil(refreshShellCaches().then(reply).catch(error => reply({ ok: false, error: error.message })));
   }
 });
 
 self.addEventListener('install', event => {
-  event.waitUntil(
-    Promise.all([
-      caches.open(SHELL_CACHE).then(cache => cache.addAll(freshRequests(SHELL_URLS))),
-      caches.open(STATIC_CACHE).then(cache => cache.addAll(freshRequests(STATIC_URLS))),
-    ]).then(() => self.skipWaiting())
-  );
+  // Let open documents finish on their own revision; update only when requested or closed.
+  event.waitUntil(installAppSnapshot());
 });
 
 self.addEventListener('activate', event => {
-  const keep = new Set([SHELL_CACHE, STATIC_CACHE, FONT_CACHE]);
-  event.waitUntil(
-    caches.keys()
-      .then(keys => Promise.all(
-        keys
-          .filter(key =>
-            LEGACY_CACHE_PREFIXES.some(p => key.startsWith(p)) ||
-            (key.startsWith(`${CACHE_PREFIX}-`) && !keep.has(key) && !key.startsWith(DICT_CACHE_PREFIX))
-          )
-          .map(key => caches.delete(key))
-      ))
-      .then(() => self.clients.claim())
-  );
+  event.waitUntil((async () => {
+    const names = await caches.keys();
+    const previous = names.filter(name => name.startsWith(CACHE_PREFIX + '-app-') && name !== APP_CACHE).at(-1);
+    const keep = new Set([APP_CACHE, previous, FONT_CACHE, FONT_STYLE_CACHE]);
+    for (const name of names) {
+      if (name.startsWith(CACHE_PREFIX + '-') && !name.startsWith(DICT_CACHE_PREFIX) && !keep.has(name)) await caches.delete(name);
+    }
+    // Remove legacy CSS from the bounded font cache without another network request.
+    const fonts = await caches.open(FONT_CACHE);
+    const styles = await caches.open(FONT_STYLE_CACHE);
+    for (const request of await fonts.keys()) {
+      if (new URL(request.url).pathname.endsWith('.css')) {
+        await styles.put(request, await fonts.match(request));
+        await fonts.delete(request);
+      }
+    }
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('fetch', event => {
   const { request } = event;
   if (request.method !== 'GET') return;
-
   const url = new URL(request.url);
-
-  if (url.pathname.endsWith('.json.gz') || url.pathname === `${BASE_PATH}data-version.json`) return;
-
-  if (request.mode === 'navigate') {
-    event.respondWith(staleWhileRevalidate(event, SHELL_CACHE));
-    return;
-  }
-
+  if (url.pathname.endsWith('.json.gz') || url.pathname === BASE_PATH + 'data-version.json') return;
   if (url.origin !== self.location.origin) {
-    if (EXTERNAL_CACHE_HOSTS.has(url.hostname)) {
-      event.respondWith(isFontAsset(url) ? cacheFirst(request, FONT_CACHE) : staleWhileRevalidate(event, FONT_CACHE));
+    if (EXTERNAL_CACHE_HOSTS.has(url.hostname) && (isFontAsset(url) || url.pathname.endsWith('.css'))) {
+      event.respondWith(fontResource(event, !isFontAsset(url)));
     }
     return;
   }
-
-  if (isFontAsset(url)) {
-    event.respondWith(cacheFirst(request, FONT_CACHE));
+  if (request.mode === 'navigate') {
+    event.respondWith(appAsset(request, 'index.html'));
     return;
   }
-
-  event.respondWith(isStaticAsset(url) ? staleWhileRevalidate(event) : cacheFirst(request));
+  const name = url.pathname.startsWith(BASE_PATH) ? url.pathname.slice(BASE_PATH.length) : '';
+  if (Object.hasOwn(APP_ASSETS, name)) event.respondWith(appAsset(request, name));
+  else if (isFontAsset(url)) event.respondWith(fontResource(event));
 });
