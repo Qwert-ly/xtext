@@ -1,10 +1,10 @@
 const CACHE_PREFIX = 'pboc';
 // BEGIN GENERATED APP ASSETS (python xlsx2json.py --web-assets)
-const APP_VERSION = 'v19-d5d158cc0c26a1d2';
+const APP_VERSION = 'v19-87c1fdd6f01d3930';
 const APP_ASSETS = {
-  "index.html": "cafa772aa66258d4b7bb1df5bf08985a8462aa63300ea01b14775c0dc5648bdc",
-  "styles.css": "f3c2504bda864c346139e12d02284ceca607fcb526ccc29b2dff23a8d0c9a95e",
-  "script.js": "568b88d4d57b11f419a9d8037479f59f63f68365b9f0a178ac47eec2bce43464",
+  "index.html": "044afeef9a557eef5207850d49931843cbd2116ad41ffe54db08d6ccec5582ff",
+  "styles.css": "ed511a0adc7d4f07b806c42abebcfe20670add0ac0621dd9f0d639e3b95a4428",
+  "script.js": "7dc4f2456fbc32ff51346553fc867c0e4d8cad46dfee8cfa61d7526733d0d359",
   "vendor/html-to-image.min.js": "8a724976a1594d38bedd545ffb8140ccb2ecd99deb76377719a9e6cdeec3ac1e",
   "manifest.webmanifest": "130c46a13a06844cd055743c4de4f1df12a00178f6146dbd33519220bdc90773",
   "icons/icon-192.png": "33e91782bdff2fedbea013f7d30d47d33376c45392e53b443a5a3f1ffef4f14c",
@@ -165,10 +165,9 @@ async function fontResource(event, styleSheet = false) {
   }
   const response = await fetch(request);
   if (response.ok && response.type !== 'opaque') {
-    try {
-      if (styleSheet) await cache.put(request, response.clone());
-      else await storeFont(request, response.clone());
-    } catch (error) { console.warn('無法保存字體快取:', error); }
+    const copy = response.clone();
+    const save = styleSheet ? cache.put(request, copy) : storeFont(request, copy);
+    event.waitUntil(save.catch(error => console.warn('無法保存字體快取:', error)));
   }
   return response;
 }

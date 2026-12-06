@@ -2,9 +2,9 @@
 ## 语料库与数据获取
 语料库体积较大，已迁移至[HuggingFace](https://huggingface.co/datasets/Nulll-Official/ctext)托管
 - `download_data.py`：自动从HuggingFace仓库下载最新的`.parquet`格式语料库
-  - `ctext - all - slice`：自主收集的文言文繁体语料库，主要爬取自[维基文库](http://zh.qikisource.org)、[漢川草廬](http://www.sidneyluo.net)等处
+  - `ctext - all - slice`：自主收集的文言文繁体语料库，主要爬取自[维基文库](http://zh.wikisource.org)、[漢川草廬](http://www.sidneyluo.net)等处
   - `ctext - 副本 - 副本`：`ctext - all - slice` 的先秦部分
-  - `ctext - 白话`：自主收集的白话及现代汉语繁体语料库，主要爬取自[维基百科](http://zh.wikipedia.org)、[BWIKI](http://wiki.biligame.com)、[维基文库](http://zh.qikisource.org)、[知乎](http://www.zhihu.com)、[繁體中文書庫](http://www.bwsk.net)等处
+  - `ctext - 白话`：自主收集的白话及现代汉语繁体语料库，主要爬取自[维基百科](http://zh.wikipedia.org)、[BWIKI](http://wiki.biligame.com)、[维基文库](http://zh.wikisource.org)、[知乎](http://www.zhihu.com)、[繁體中文書庫](http://www.bwsk.net)等处
 
 ## 上古汉语音节表维护与查询工具
 [上古汉语音节表](https://zhuanlan.zhihu.com/p/12987993957)是基于文献的上古汉语（Philology-Based Old Chinese, PBOC）成果的记录与直接反映。包含音节表、字典表、小韵表3张表，音节表可用于观察声韵搭配，字典表用于记录字词释义、语文学考释、[线上查询](https://qwert-ly.github.io/xtext/)，小韵表用于[汉字音典APP](https://github.com/osfans/MCPDict)查询

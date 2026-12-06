@@ -240,7 +240,7 @@ let syllableGridPaintPending = false;
 let syllableGridGen = 0;
 let syllableViewClock = 0;
 const SYLLABLE_HTML_CACHE_MAX = 6;
-const SYLLABLE_VIEW_CACHE_MAX = 3;
+const SYLLABLE_VIEW_CACHE_MAX = 1;
 
 const SYLLABLE_VIEW_CACHEABLE = Boolean(window.CSS?.supports?.('content-visibility', 'hidden'));
 let syllableSearchTimer = null;
@@ -293,22 +293,30 @@ function getSystemTheme() {
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+let themePreference = readStorage(THEME_STORAGE_KEY);
+if (themePreference !== 'dark' && themePreference !== 'light') themePreference = null;
+
 function applyTheme(theme, persist = false) {
     const isDark = theme === 'dark';
     const nextTheme = isDark ? 'dark' : 'light';
+    // Record the explicit choice before changing color-scheme can fire media events.
+    // Keep it in memory as well, so unavailable localStorage cannot undo a click.
+    if (persist) {
+        themePreference = nextTheme;
+        writeStorage(THEME_STORAGE_KEY, nextTheme);
+    }
     document.documentElement.dataset.theme = nextTheme;
-    if ($('themeIconMoon')) $('themeIconMoon').hidden = isDark;
-    if ($('themeIconSun')) $('themeIconSun').hidden = !isDark;
+    $('themeIconMoon')?.toggleAttribute('hidden', isDark);
+    $('themeIconSun')?.toggleAttribute('hidden', !isDark);
     if ($('themeLabel')) $('themeLabel').textContent = isDark ? '淺色' : '深色';
     document.querySelectorAll('meta[name="theme-color"]').forEach(meta => {
         meta.setAttribute('content', isDark ? '#1c1a17' : '#f7f3ee');
     });
-    if (persist) writeStorage(THEME_STORAGE_KEY, nextTheme === getSystemTheme() ? null : nextTheme);
 }
 
-applyTheme(document.documentElement.dataset.theme || getSystemTheme());
+applyTheme(themePreference || document.documentElement.dataset.theme || getSystemTheme());
 window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change', e => {
-    if (!readStorage(THEME_STORAGE_KEY)) applyTheme(e.matches ? 'dark' : 'light');
+    if (!themePreference) applyTheme(e.matches ? 'dark' : 'light');
 });
 
 function formatReleaseShort(release) {
@@ -632,7 +640,8 @@ function decodeExtraInWorker(buffer, compressed, expectedHash) {
             });
             self.postMessage({ ok: true, data, extraSig: h.toString(16).padStart(8, '0') });
         } catch (err) {
-            self.postMessage({ ok: false, message: err && err.message ? err.message : String(err) });
+            const code = err?.code || ((err instanceof SyntaxError || err instanceof TypeError) ? 'DICT_MISMATCH' : null);
+            self.postMessage({ ok: false, message: err && err.message ? err.message : String(err), code });
         }
     };`;
     const blobUrl = URL.createObjectURL(new Blob([workerSrc], { type: 'application/javascript' }));
@@ -652,7 +661,11 @@ function decodeExtraInWorker(buffer, compressed, expectedHash) {
         worker.onmessage = ({ data }) => {
             cleanup();
             if (data?.ok) resolve({ data: data.data, extraSig: data.extraSig });
-            else reject(new Error(data?.message || 'Worker 解析失敗'));
+            else {
+                const err = new Error(data?.message || 'Worker 解析失敗');
+                if (data?.code) err.code = data.code;
+                reject(err);
+            }
         };
         worker.onerror = err => {
             cleanup();
@@ -862,13 +875,23 @@ async function readCachedDictionarySource() {
     }
 }
 
+function makeUniqueToken() {
+    if (typeof crypto?.randomUUID === 'function') return crypto.randomUUID();
+    if (typeof crypto?.getRandomValues === 'function') {
+        const bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
+        return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    }
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function createDictionarySource(release) {
     const ts = Date.parse(release.updatedAt);
     return {
         ...release,
         cacheName: (Number.isFinite(ts)
             ? `${DICT_RELEASE_PREFIX}${release.version}-${ts}`
-            : `${DICT_RELEASE_PREFIX}${release.version}`) + `-${crypto.randomUUID()}`,
+            : `${DICT_RELEASE_PREFIX}${release.version}`) + `-${makeUniqueToken()}`,
         fromCache: false,
         hasExtra: false,
         networkVerifiedAt: Date.now(),
@@ -931,6 +954,7 @@ async function loadGzJson(url, source, progressCallback = null, { inWorker = fal
                 data = result.data;
                 extraSig = result.extraSig;
             } catch (error) {
+                if (error?.code === 'DICT_MISMATCH') throw error;
                 console.warn('Worker 解析失敗，回退主線程解析:', error);
                 const retry = source.responses?.get(url)?.clone();
                 if (!retry) throw error;
@@ -1790,28 +1814,24 @@ function measureExportProbeRects(card, probes, scaleX, scaleY, canvasWidth, canv
     return rects;
 }
 
-function isExportProbeLit(data, canvasWidth, rect) {
+function isExportProbeLit(ctx, rect) {
     const yPad = rect.h >= 12 ? Math.floor(rect.h * 0.15) : 0;
     const y0 = rect.y + yPad;
-    const y1 = Math.max(y0 + 1, rect.y + rect.h - yPad);
-    const x0 = rect.x;
-    const x1 = rect.x + rect.w;
+    const h = Math.max(1, rect.h - yPad * 2);
+    const { data } = ctx.getImageData(rect.x, y0, rect.w, h);
     let minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
-    for (let y = y0; y < y1; y++) {
-        for (let x = x0; x < x1; x++) {
-            const i = (y * canvasWidth + x) * 4;
-            const r = data[i], g = data[i + 1], b = data[i + 2];
-            if (r < minR) minR = r; if (r > maxR) maxR = r;
-            if (g < minG) minG = g; if (g > maxG) maxG = g;
-            if (b < minB) minB = b; if (b > maxB) maxB = b;
-        }
+    for (let i = 0; i < data.length; i += 4) {
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        if (r < minR) minR = r; if (r > maxR) maxR = r;
+        if (g < minG) minG = g; if (g > maxG) maxG = g;
+        if (b < minB) minB = b; if (b > maxB) maxB = b;
     }
     return (maxR - minR) + (maxG - minG) + (maxB - minB) > 45;
 }
 
 function hashCanvasPixels(data) {
     let h = 0x811c9dc5;
-    for (let i = 0; i < data.length; i += 32) {
+    for (let i = 0; i < data.length; i += 4) {
         h = Math.imul(h ^ (data[i] | (data[i + 1] << 8) | (data[i + 2] << 16)), 0x01000193) >>> 0;
     }
     return h;
@@ -1835,6 +1855,13 @@ async function renderExportPng(htmlToImage, card, options, fonts, signal) {
     canvas.width = Math.max(1, Math.round(width * ratio));
     canvas.height = Math.max(1, Math.round(height * ratio));
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    // Hash a compact downscaled thumbnail instead of reading back the full high-DPI canvas every poll.
+    const thumbScale = Math.min(1, 256 / Math.max(canvas.width, canvas.height));
+    const sampleCanvas = document.createElement('canvas');
+    sampleCanvas.width = Math.max(1, Math.round(canvas.width * thumbScale));
+    sampleCanvas.height = Math.max(1, Math.round(canvas.height * thumbScale));
+    const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
     const cardRect = card.getBoundingClientRect();
     const probeRects = measureExportProbeRects(
         card,
@@ -1844,16 +1871,18 @@ async function renderExportPng(htmlToImage, card, options, fonts, signal) {
         canvas.width,
         canvas.height
     );
+    let pendingProbes = probeRects;
 
     const drawAndInspect = () => {
         ctx.fillStyle = options.backgroundColor;
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-        const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        let litCount = 0;
-        for (let i = 0; i < probeRects.length; i++) {
-            if (isExportProbeLit(data, canvas.width, probeRects[i])) litCount++;
+        if (pendingProbes.length) {
+            pendingProbes = pendingProbes.filter(rect => !isExportProbeLit(ctx, rect));
         }
+        const litCount = probeRects.length - pendingProbes.length;
+        sampleCtx.drawImage(canvas, 0, 0, sampleCanvas.width, sampleCanvas.height);
+        const { data } = sampleCtx.getImageData(0, 0, sampleCanvas.width, sampleCanvas.height);
         return { litCount, hash: hashCanvasPixels(data) };
     };
 
@@ -2211,6 +2240,7 @@ function showWelcomeState({ updateUrl = true, replaceUrl = false } = {}) {
     currentQuery = '';
     currentResults = [];
     _batchState = null;
+    batchActiveRhymeKey = null;
     clearRegexError();
     if (updateUrl) updateSearchUrl({ replace: replaceUrl });
     syncNavButtons();
@@ -2223,7 +2253,7 @@ function clearStaleSearchResults() {
     if (!hadOutput) return;
     if (!currentQuery && !_batchState && hasActiveFilters() && getSelectedMode() !== 'batch') return;
     resetPendingSearch();
-    showWelcomeState({ replaceUrl: true });
+    showWelcomeState({ updateUrl: false });
 }
 
 function resetToWelcome(focusInput = false) {
@@ -2272,9 +2302,8 @@ function returnToDictionaryView() {
 }
 
 function setSearchMode(mode) {
-    const radio = mode && Object.hasOwn(MODE_DEFAULTS, mode)
-        ? document.querySelector(`input[name="searchMode"][value="${mode}"]`)
-        : null;
+    const nextMode = Object.hasOwn(MODE_DEFAULTS, mode) ? mode : 'default';
+    const radio = document.querySelector(`input[name="searchMode"][value="${nextMode}"]`);
     if (radio) radio.checked = true;
     lastSelectedMode = getSelectedMode();
     syncSearchModeUI();
@@ -3082,7 +3111,12 @@ function normalizePageSize(value) {
 }
 
 function readSearchHistory() {
-    try { return JSON.parse(readStorage(HISTORY_STORAGE_KEY, '[]')); } catch (_e) { return []; }
+    try {
+        const history = JSON.parse(readStorage(HISTORY_STORAGE_KEY, '[]'));
+        return Array.isArray(history) ? history.filter(h =>
+            h && typeof h.query === 'string' && h.query.trim() && Object.hasOwn(MODE_DEFAULTS, h.mode)
+        ).slice(0, HISTORY_MAX) : [];
+    } catch (_e) { return []; }
 }
 
 function updateSearchHistory(mutator, rerender = false) {
@@ -3384,6 +3418,7 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
     }
 
     _batchState = null;
+    batchActiveRhymeKey = null;
     const renderPendingExtra = (loadingHtml, failHtml = '') => {
         if (!extraLoadFailed) ensureExtraLoaded({ silent: false });
         resultsDiv.innerHTML = `<div class="no-result">${extraLoadFailed ? failHtml : loadingHtml}</div>`;
@@ -3410,12 +3445,12 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
         results = searchMeaningItems(parseMeaningTerms(query));
         if (hasFilter) results = results.filter(itemMatchesPhonologyFilters);
     } else {
-        const isRegexMode = mode === 'regex' || (query.startsWith('/') && query.endsWith('/') && query.length > 2);
+        const regexMatch = query.match(/^\/(.+)\/([gimsuy]*)$/);
+        const isRegexMode = mode === 'regex' || Boolean(regexMatch);
         const isExactMode = mode === 'exact' || (query.startsWith('"') && query.endsWith('"') && query.length > 2);
 
         if (isRegexMode) {
-            const match = query.match(/^\/(.+)\/([gimsuy]*)$/);
-            const result = safeRegex(match ? match[1] : query, match ? match[2] : '');
+            const result = safeRegex(regexMatch ? regexMatch[1] : query, regexMatch ? regexMatch[2] : '');
             if (!result.ok) {
                 regexErrorDiv.textContent = result.msg;
                 regexErrorDiv.hidden = false;
@@ -4218,7 +4253,10 @@ function renderBatchResults(text) {
     const resultsDiv = $('results');
     const samePassage = Boolean(_batchState && _batchState.text === text);
     const prevBodyScrollTop = samePassage ? (resultsDiv.querySelector('.batch-passage-body')?.scrollTop || 0) : 0;
-    if (!samePassage) _batchState = buildBatchState(text);
+    if (!samePassage) {
+        _batchState = buildBatchState(text);
+        batchActiveRhymeKey = null;
+    }
     const state = _batchState;
     const { rows } = state;
 
@@ -4235,6 +4273,9 @@ function renderBatchResults(text) {
         ? `<p class="batch-limit-notice batch-output-limit">本次結果、複製與導出僅含前${BATCH_MAX_LENGTH}字（含標點與換行），其餘${state.totalInputLen - BATCH_MAX_LENGTH}字未處理</p>`
         : '';
     const rhymeAnalysis = analyzeBatchRhymes(state);
+    if (batchActiveRhymeKey && !rhymeAnalysis?.groups.some(g => g.key === batchActiveRhymeKey)) {
+        batchActiveRhymeKey = null;
+    }
     state.rhymeAnalysis = rhymeAnalysis;
 
     const toolbarHtml = `
@@ -4311,7 +4352,7 @@ function setupEventListeners() {
     });
 
     $('welcomeBtn')?.addEventListener('click', () => {
-        if (activePageView !== 'dict' || currentQuery || hasActiveFilters()) resetToWelcome(false);
+        if (activePageView !== 'dict' || currentQuery || hasActiveFilters() || window.location.search) resetToWelcome(false);
         else resultsEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
 
@@ -4390,7 +4431,7 @@ function setupEventListeners() {
             if (e.key === 'Enter' && !e.isComposing && (!requireMod || e.ctrlKey || e.metaKey)) {
                 if (requireMod) e.preventDefault();
                 triggerUserSearch();
-            } else if (e.key === 'Escape' && !requireMod && el.value) {
+            } else if (e.key === 'Escape' && !e.isComposing && !requireMod && el.value) {
                 e.preventDefault();
                 clearSearchInputOnly(true);
             }
