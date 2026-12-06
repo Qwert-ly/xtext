@@ -1623,53 +1623,86 @@ async function fetchFontSliceDataUrl(url, signal, deadlineTs) {
 }
 
 async function buildSubsetFontEmbedCSS(card, signal) {
+    const normalize = family => family.replace(/^["']|["']$/g, '');
     const usage = new Map();
+    const charLocations = new Map();
     const collect = node => {
         if (node.nodeType === Node.TEXT_NODE && node.nodeValue.trim()) {
             const family = getComputedStyle(node.parentElement).fontFamily;
-            for (const name of family.split(',').map(s => s.trim())) {
-                if (!usage.has(name)) usage.set(name, new Set());
-                for (const ch of node.nodeValue) usage.get(name).add(ch.codePointAt(0));
+            const families = family.split(',').map(s => normalize(s.trim())).filter(Boolean);
+            for (const name of families) {
+                if (!usage.has(name)) {
+                    usage.set(name, new Set());
+                    charLocations.set(name, new Map());
+                }
+            }
+            let offset = 0;
+            for (const ch of node.nodeValue) {
+                const cp = ch.codePointAt(0);
+                const len = ch.length;
+                const visible = cp > 0x20 && !/\s/.test(ch);
+                for (const name of families) {
+                    usage.get(name).add(cp);
+                    if (visible && !charLocations.get(name).has(cp)) {
+                        charLocations.get(name).set(cp, { node, offset, length: len });
+                    }
+                }
+                offset += len;
             }
         } else if (node.nodeType === Node.ELEMENT_NODE && isExportIncludedNode(node)) {
             node.childNodes.forEach(collect);
         }
     };
     collect(card);
+
+    const sortedUsage = new Map();
+    for (const [name, cps] of usage) sortedUsage.set(name, Uint32Array.from(cps).sort());
+
     const allRules = [];
     for (const sheet of Array.from(document.styleSheets || [])) {
         const rules = parseFontFaceRulesFromSheet(sheet);
         if (rules?.length) allRules.push(...rules);
     }
 
-    const normalize = family => family.replace(/^["']|["']$/g, '');
     const loadedFaces = Array.from(document.fonts || []).filter(face => face.status === 'loaded');
     const matched = allRules.filter(rule => {
-        const cps = usage.get(rule.family);
-        return cps && sortedCpsIntersectRanges(Uint32Array.from(cps).sort(), rule.ranges) &&
-            loadedFaces.some(face => normalize(face.family) === normalize(rule.family) &&
+        const fam = normalize(rule.family);
+        const cps = sortedUsage.get(fam);
+        return cps && sortedCpsIntersectRanges(cps, rule.ranges) &&
+            loadedFaces.some(face => normalize(face.family) === fam &&
                 face.weight === rule.weight && face.style === rule.fontStyle &&
                 face.unicodeRange.replace(/\s/g, '').toUpperCase() === rule.unicodeRange.replace(/\s/g, '').toUpperCase());
     });
     const requiredFaces = loadedFaces.filter(face => {
-        const cps = Array.from(usage).find(([family]) => normalize(family) === normalize(face.family))?.[1];
-        return cps && sortedCpsIntersectRanges(Uint32Array.from(cps).sort(), parseUnicodeRangeList(face.unicodeRange));
+        const cps = sortedUsage.get(normalize(face.family));
+        return cps && sortedCpsIntersectRanges(cps, parseUnicodeRangeList(face.unicodeRange));
     });
     if (requiredFaces.some(face => !matched.some(rule => normalize(face.family) === normalize(rule.family) &&
         face.weight === rule.weight && face.style === rule.fontStyle))) {
         throw new Error('無法讀取網頁正在使用的字體來源，請稍後重試');
     }
-    const aliases = new Map();
-    const faces = [];
-    const cleanup = () => faces.forEach(face => document.fonts.delete(face));
-    if (!matched.length) return { css: '', aliases, cleanup };
+    if (!matched.length) return { css: '', probes: [] };
+
+    const probes = [];
+    for (const rule of matched) {
+        const locs = charLocations.get(normalize(rule.family));
+        if (!locs) continue;
+        let fallback = null;
+        let chosen = null;
+        for (const [cp, loc] of locs) {
+            if (!sortedCpsIntersectRanges([cp], rule.ranges)) continue;
+            if (cp >= 0x3400 || (cp >= 0x30 && cp <= 0x39) || (cp >= 0x41 && cp <= 0x7a)) {
+                chosen = loc;
+                break;
+            }
+            if (!fallback) fallback = loc;
+        }
+        if (chosen || fallback) probes.push(chosen || fallback);
+    }
 
     const deadlineTs = Date.now() + EXPORT_FONT_STAGE_TIMEOUT;
     const results = new Array(matched.length).fill('');
     let cursor = 0;
-    for (const rule of matched) {
-        if (!aliases.has(rule.family)) aliases.set(rule.family, `PBOC-export-${crypto.randomUUID()}`);
-    }
 
     const worker = async () => {
         while (cursor < matched.length) {
@@ -1679,21 +1712,11 @@ async function buildSubsetFontEmbedCSS(card, signal) {
             try {
                 const dataUrl = await fetchFontSliceDataUrl(rule.resolvedUrl, signal, deadlineTs);
                 const replaceRe = new RegExp(`url\\(\\s*(['"]?)(?:${escapeRegex(rule.rawUrl)}|${escapeRegex(rule.resolvedUrl)})\\1\\s*\\)`, 'g');
-                const alias = aliases.get(rule.family);
-                results[idx] = rule.cssText.replace(replaceRe, `url("${dataUrl}")`)
-                    .replace(/font-family:\s*[^;]+;/, `font-family: "${alias}";`)
-                    .replace(/font-display:\s*[^;]+;/, 'font-display: block;');
-                // Register a private alias so SVG rasterization uses the decoded font,
-                // without changing any family used by the live page.
-                const face = new FontFace(alias, `url("${dataUrl}")`, {
-                    weight: rule.weight, style: rule.fontStyle, stretch: rule.stretch, unicodeRange: rule.unicodeRange,
-                });
-                await raceWithSignalAndTimeout(face.load(), Math.max(1, deadlineTs - Date.now()), signal, '導出字體解析超時');
-                if (signal?.aborted) throw createAbortError(signal.reason);
-                faces.push(face);
-                document.fonts.add(face);
+                const withData = rule.cssText.replace(replaceRe, `url("${dataUrl}")`);
+                results[idx] = /font-display\s*:/i.test(withData)
+                    ? withData.replace(/font-display:\s*[^;]+;/i, 'font-display: block;')
+                    : withData.replace(/\}\s*$/, ' font-display: block; }');
             } catch (err) {
-                cleanup();
                 if (signal?.aborted) throw err;
                 throw new Error('無法準備網頁正在使用的字體，請檢查網絡後重試');
             }
@@ -1703,43 +1726,165 @@ async function buildSubsetFontEmbedCSS(card, signal) {
     const workers = Array.from({ length: Math.min(EXPORT_SLICE_CONCURRENCY, matched.length) }, () => worker());
     const settled = await Promise.allSettled(workers);
     const failed = settled.find(result => result.status === 'rejected');
-    if (failed) { cleanup(); throw failed.reason; }
+    if (failed) throw failed.reason;
 
     return {
         css: results.filter(Boolean).join('\n'),
-        aliases,
-        cleanup,
+        probes,
     };
 }
 
-async function renderExportPng(htmlToImage, card, options, fonts, signal) {
-    if (!fonts.aliases.size) return htmlToImage.toPng(card, options);
-    const uri = await htmlToImage.toSvg(card, options);
-    if (signal.aborted) throw createAbortError(signal.reason);
-    const xml = new DOMParser().parseFromString(decodeURIComponent(uri.slice(uri.indexOf(',') + 1)), 'image/svg+xml');
-    const replaceFamilies = value => {
-        for (const [family, alias] of fonts.aliases) value = value.replaceAll(family, `"${alias}"`);
-        return value;
-    };
-    xml.querySelectorAll('[style]').forEach(el => {
-        if (el.style.fontFamily) el.style.fontFamily = replaceFamilies(el.style.fontFamily);
+function sleepWithSignal(ms, signal) {
+    if (signal?.aborted) return Promise.reject(createAbortError(signal.reason));
+    return new Promise((resolve, reject) => {
+        const onAbort = () => {
+            window.clearTimeout(timer);
+            reject(createAbortError(signal.reason));
+        };
+        const timer = window.setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        signal?.addEventListener('abort', onAbort, { once: true });
     });
-    xml.querySelectorAll('style').forEach(el => { el.textContent = replaceFamilies(el.textContent); });
-    const svg = xml.documentElement;
+}
+
+function measureExportProbeRects(card, probes, scaleX, scaleY, canvasWidth, canvasHeight) {
+    if (!probes?.length) return [];
+    const cardRect = card.getBoundingClientRect();
+    if (!(cardRect.width > 0 && cardRect.height > 0)) return [];
+
+    // Direct excluded flow children (e.g. .batch-passage-hint) are omitted from the cloned SVG,
+    // shifting subsequent siblings upward by their height.
+    const excludedDirectHeights = [];
+    for (const child of card.children) {
+        if (!isExportIncludedNode(child)) {
+            const pos = getComputedStyle(child).position;
+            if (pos !== 'absolute' && pos !== 'fixed') {
+                const r = child.getBoundingClientRect();
+                if (r.height > 0) excludedDirectHeights.push({ bottom: r.bottom, height: r.height });
+            }
+        }
+    }
+
+    const range = document.createRange();
+    const rects = [];
+    for (const probe of probes) {
+        try {
+            range.setStart(probe.node, probe.offset);
+            range.setEnd(probe.node, probe.offset + probe.length);
+            const r = range.getBoundingClientRect();
+            if (!(r.width >= 2 && r.height >= 2)) continue;
+            let shiftY = 0;
+            for (const ex of excludedDirectHeights) {
+                if (r.top >= ex.bottom - 1) shiftY += ex.height;
+            }
+            const x = Math.floor((r.left - cardRect.left) * scaleX);
+            const y = Math.floor((r.top - cardRect.top - shiftY) * scaleY);
+            const w = Math.ceil(r.width * scaleX);
+            const h = Math.ceil(r.height * scaleY);
+            if (x < 0 || y < 0 || x + w > canvasWidth || y + h > canvasHeight) continue;
+            rects.push({ x, y, w, h });
+        } catch (_e) {}
+    }
+    return rects;
+}
+
+function isExportProbeLit(data, canvasWidth, rect) {
+    const yPad = rect.h >= 12 ? Math.floor(rect.h * 0.15) : 0;
+    const y0 = rect.y + yPad;
+    const y1 = Math.max(y0 + 1, rect.y + rect.h - yPad);
+    const x0 = rect.x;
+    const x1 = rect.x + rect.w;
+    let minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
+    for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+            const i = (y * canvasWidth + x) * 4;
+            const r = data[i], g = data[i + 1], b = data[i + 2];
+            if (r < minR) minR = r; if (r > maxR) maxR = r;
+            if (g < minG) minG = g; if (g > maxG) maxG = g;
+            if (b < minB) minB = b; if (b > maxB) maxB = b;
+        }
+    }
+    return (maxR - minR) + (maxG - minG) + (maxB - minB) > 45;
+}
+
+function hashCanvasPixels(data) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < data.length; i += 32) {
+        h = Math.imul(h ^ (data[i] | (data[i + 1] << 8) | (data[i + 2] << 16)), 0x01000193) >>> 0;
+    }
+    return h;
+}
+
+async function renderExportPng(htmlToImage, card, options, fonts, signal) {
+    if (!fonts.css) return htmlToImage.toPng(card, options);
+
+    const uri = await htmlToImage.toSvg(card, options);
+    if (signal?.aborted) throw createAbortError(signal.reason);
+
     const image = new Image();
-    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(xml))}`;
+    image.src = uri;
     await image.decode();
-    if (signal.aborted) throw createAbortError(signal.reason);
-    const width = Number(svg.getAttribute('width'));
-    const height = Number(svg.getAttribute('height'));
+    if (signal?.aborted) throw createAbortError(signal.reason);
+
+    const width = image.naturalWidth || Math.ceil(card.offsetWidth);
+    const height = image.naturalHeight || Math.ceil(card.offsetHeight);
     const ratio = Math.min(options.pixelRatio, 16384 / width, 16384 / height);
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(width * ratio));
     canvas.height = Math.max(1, Math.round(height * ratio));
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = options.backgroundColor;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const cardRect = card.getBoundingClientRect();
+    const probeRects = measureExportProbeRects(
+        card,
+        fonts.probes,
+        cardRect.width > 0 ? canvas.width / cardRect.width : ratio,
+        cardRect.height > 0 ? canvas.height / cardRect.height : ratio,
+        canvas.width,
+        canvas.height
+    );
+
+    const drawAndInspect = () => {
+        ctx.fillStyle = options.backgroundColor;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        let litCount = 0;
+        for (let i = 0; i < probeRects.length; i++) {
+            if (isExportProbeLit(data, canvas.width, probeRects[i])) litCount++;
+        }
+        return { litCount, hash: hashCanvasPixels(data) };
+    };
+
+    // An <img> SVG decodes embedded @font-face WOFF2 slices lazily on first paint.
+    // Poll until every embedded slice renders and consecutive frames stabilize.
+    let { litCount, hash: prevHash } = drawAndInspect();
+    let stableSince = Date.now();
+    const deadline = Date.now() + 4000;
+
+    while (Date.now() < deadline) {
+        await sleepWithSignal(32, signal);
+        const curr = drawAndInspect();
+        litCount = curr.litCount;
+        if (curr.hash === prevHash) {
+            if (probeRects.length > 0 && litCount === probeRects.length) break;
+            if (litCount > 0 && Date.now() - stableSince >= 300) break;
+            if (probeRects.length === 0 && Date.now() - stableSince >= 120) break;
+        } else {
+            prevHash = curr.hash;
+            stableSince = Date.now();
+        }
+    }
+
+    // Safety fallback: never export blank text if embedded block-display fonts failed to decode.
+    if (probeRects.length > 0 && litCount === 0) {
+        return htmlToImage.toPng(card, {
+            ...options,
+            fontEmbedCSS: options.fontEmbedCSS.replace(/font-display:\s*block;/gi, 'font-display: swap;'),
+        });
+    }
+
     return canvas.toDataURL('image/png');
 }
 
@@ -1772,7 +1917,6 @@ async function exportCard(card, triggerBtn = null) {
     btn.textContent = '準備中 (取消)';
 
     let finalLabel = '導出失敗';
-    let exportFonts = null;
     try {
         const htmlToImage = await raceWithSignalAndTimeout(
             loadImageExportLibrary(),
@@ -1788,7 +1932,7 @@ async function exportCard(card, triggerBtn = null) {
         if (signal.aborted) throw createAbortError(signal.reason);
 
         btn.textContent = '導出中 (取消)';
-        exportFonts = await buildSubsetFontEmbedCSS(card, signal);
+        const exportFonts = await buildSubsetFontEmbedCSS(card, signal);
         const fontEmbedCSS = exportFonts.css;
         if (signal.aborted) throw createAbortError(signal.reason);
 
@@ -1830,7 +1974,6 @@ async function exportCard(card, triggerBtn = null) {
             if (error?.message) showFloatingNotice(`導出失敗：${error.message}`, { isError: true, duration: 3500 });
         }
     } finally {
-        exportFonts?.cleanup();
         btn._exportController = null;
         btn.classList.remove('is-busy');
         btn.title = btn.dataset.origExportTitle || '';

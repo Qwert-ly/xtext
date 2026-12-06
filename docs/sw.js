@@ -1,10 +1,10 @@
 const CACHE_PREFIX = 'pboc';
 // BEGIN GENERATED APP ASSETS (python xlsx2json.py --web-assets)
-const APP_VERSION = 'v19-39a58de44e9d128e';
+const APP_VERSION = 'v19-d5d158cc0c26a1d2';
 const APP_ASSETS = {
-  "index.html": "5e07179d6b3420452cb38a4a853eaf40d1107c919ae50bcccb0db83a95a9c588",
+  "index.html": "cafa772aa66258d4b7bb1df5bf08985a8462aa63300ea01b14775c0dc5648bdc",
   "styles.css": "f3c2504bda864c346139e12d02284ceca607fcb526ccc29b2dff23a8d0c9a95e",
-  "script.js": "17968dbd98501391badc5609798b790af60256104d65bba305a0c57673bc4c66",
+  "script.js": "568b88d4d57b11f419a9d8037479f59f63f68365b9f0a178ac47eec2bce43464",
   "vendor/html-to-image.min.js": "8a724976a1594d38bedd545ffb8140ccb2ecd99deb76377719a9e6cdeec3ac1e",
   "manifest.webmanifest": "130c46a13a06844cd055743c4de4f1df12a00178f6146dbd33519220bdc90773",
   "icons/icon-192.png": "33e91782bdff2fedbea013f7d30d47d33376c45392e53b443a5a3f1ffef4f14c",
