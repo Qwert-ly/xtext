@@ -20,24 +20,28 @@ const MODE_DEFAULTS = {
         label: '默認',
         text: '風雅頌',
         placeholder: '示例：風雅頌（繁體字頭、擬音、拼音、諧聲域分詞檢索）',
+        short: '示例：風雅頌',
         tip: '填入默認模式示例“風雅頌”並查詢',
     },
     exact: {
         label: '精確',
         text: 'JANG',
         placeholder: '示例：JANG（精確匹配單一繁體字頭、擬音、拼音、聲首或諧聲域）',
+        short: '示例：JANG（精確匹配）',
         tip: '填入精確模式示例“JANG”並查詢',
     },
     regex: {
         label: '正則',
         text: '^C\\.r',
         placeholder: '示例：^C\\.r（正則匹配繁體字頭、擬音、拼音或諧聲域）',
+        short: '示例：^C\\.r（正則）',
         tip: '填入正則模式示例“^C\\.r”（特殊來母）並查詢',
     },
     meaning: {
         label: '釋義',
         text: '楚簡',
         placeholder: '示例：楚簡 或 楚簡 通假（從釋義與注釋反查，空格分隔）',
+        short: '示例：楚簡 通假（空格分隔）',
         tip: '填入釋義反查示例“楚簡”並查詢',
     },
     batch: {
@@ -58,13 +62,17 @@ const REGEX_MAX_LEN = 100;
 const DICT_STALL_TIMEOUT = 15000;
 const REDOS_PATTERN = /(\(.*\*.*\*|\(.*\+.*\+|\(\?=.*\*|\(\?!.*\*|(\.\*){3,}|\(\w+\+\)\+|\(\w+\*\)\+)/;
 
-const IMAGE_EXPORT_URL = 'vendor/html-to-image.min.js?v=8a724976a1594d38';
+const IMAGE_EXPORT_URL = 'vendor/html-to-image.min.js?v=7d2f04e6d1d7fae9';
 const IMAGE_EXPORT_TIMEOUT = 12000;
 const EXPORT_FONT_WAIT_MS = 4000;
 const EXPORT_FONT_STAGE_TIMEOUT = 20000;
 const EXPORT_SLICE_TIMEOUT = 8000;
 const EXPORT_SLICE_CONCURRENCY = 6;
 const EXPORT_EXCLUDED_CLASSES = ['copy-btn', 'export-btn', 'batch-passage-hint', 'box-resize-grip', 'box-resize-edge'];
+
+const NARROW_MQ = window.matchMedia?.('(max-width: 640px)') || null;
+const BASE_DOC_TITLE = document.title;
+const RESULT_INDEX_MIN = 6;
 
 const DEFAULT_PAGE_SIZE = 50;
 const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
@@ -311,7 +319,9 @@ function applyTheme(theme, persist = false) {
     });
     $('themeIconMoon')?.toggleAttribute('hidden', isDark);
     $('themeIconSun')?.toggleAttribute('hidden', !isDark);
-    if ($('themeLabel')) $('themeLabel').textContent = isDark ? '淺色' : '深色';
+    const themeAction = isDark ? '切換淺色' : '切換深色';
+    if ($('themeLabel')) $('themeLabel').textContent = themeAction;
+    $('themeToggle')?.setAttribute('aria-label', `目前為${isDark ? '深色' : '淺色'}主題，點擊${themeAction}`);
     document.querySelectorAll('meta[name="theme-color"]').forEach(meta => {
         meta.setAttribute('content', isDark ? '#1c1a17' : '#f7f3ee');
     });
@@ -1392,6 +1402,12 @@ function fallbackCopyText(text) {
     return ok;
 }
 
+const ICON_COPY = '<svg class="icon-inline copy-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 5.5V3.7a1.2 1.2 0 0 0-1.2-1.2H3.7A1.2 1.2 0 0 0 2.5 3.7v5.6a1.2 1.2 0 0 0 1.2 1.2h1.8"/></svg>';
+const ICON_COPY_OK = '<svg class="icon-inline copy-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1L12.8 4.9"/></svg>';
+const ICON_CLOSE = '<svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+const ICON_BACK = '<svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8H3.5M7.5 4L3.5 8l4 4"/></svg>';
+const ICON_COPY_FAIL = '<svg class="icon-inline copy-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+
 async function copyText(text, btnElement) {
     let copied = false;
     try {
@@ -1405,19 +1421,20 @@ async function copyText(text, btnElement) {
     if (!copied) copied = fallbackCopyText(text);
     if (!btnElement) return;
 
-    if (!('origText' in btnElement.dataset)) btnElement.dataset.origText = btnElement.textContent;
+    // 反饋只換圖標與顏色，文字保持不變，按鈕寬度因此恆定，不會推動旁邊的元素。
+    if (!('origAria' in btnElement.dataset)) btnElement.dataset.origAria = btnElement.getAttribute('aria-label') || '';
     if (btnElement._copyTimer) clearTimeout(btnElement._copyTimer);
     btnElement.classList.remove('is-copied', 'is-copy-failed');
-    if (copied) {
-        btnElement.textContent = '已複製';
-        btnElement.classList.add('is-copied');
-    } else {
-        btnElement.textContent = '複製失敗';
-        btnElement.classList.add('is-copy-failed');
-    }
+    btnElement.classList.add(copied ? 'is-copied' : 'is-copy-failed');
+    btnElement.setAttribute('aria-label', copied ? '已複製' : '複製失敗');
+    const feedbackIcon = btnElement.querySelector('.copy-ico');
+    if (feedbackIcon) feedbackIcon.outerHTML = copied ? ICON_COPY_OK : ICON_COPY_FAIL;
     btnElement._copyTimer = setTimeout(() => {
-        btnElement.textContent = btnElement.dataset.origText;
         btnElement.classList.remove('is-copied', 'is-copy-failed');
+        const restoreIcon = btnElement.querySelector('.copy-ico');
+        if (restoreIcon) restoreIcon.outerHTML = ICON_COPY;
+        if (btnElement.dataset.origAria) btnElement.setAttribute('aria-label', btnElement.dataset.origAria);
+        else btnElement.removeAttribute('aria-label');
         btnElement._copyTimer = null;
     }, 1500);
 }
@@ -1467,6 +1484,23 @@ function isExportIncludedNode(node) {
         !node.hidden &&
         !EXPORT_EXCLUDED_CLASSES.some(cls => node.classList.contains(cls))
     );
+}
+
+// SVG 經 <img> 渲染時，<button> 的內容不跟隨 CSS 行內布局繪製，會被單獨畫到別處，
+// 使行內按鈕（如注釋中的 .brace-link）各自佔據一行、段落間距被撐大。導出期間改用 <span> 頂替。
+function swapExportButtons(card, keepBtn = null) {
+    const swapped = [];
+    card.querySelectorAll('button').forEach(btn => {
+        if (btn === keepBtn || !isExportIncludedNode(btn)) return;
+        const span = document.createElement('span');
+        for (const { name, value } of btn.attributes) {
+            if (name !== 'type') span.setAttribute(name, value);
+        }
+        span.innerHTML = btn.innerHTML;
+        btn.replaceWith(span);
+        swapped.push([btn, span]);
+    });
+    return () => swapped.forEach(([btn, span]) => { if (span.isConnected) span.replaceWith(btn); });
 }
 
 function collectExportCodePoints(root) {
@@ -1936,7 +1970,8 @@ async function exportCard(card, triggerBtn = null) {
     const { signal } = controller;
     btn._exportController = controller;
 
-    if (!('origExportText' in btn.dataset)) btn.dataset.origExportText = btn.textContent;
+    const labelEl = btn.querySelector('.btn-label') || btn;
+    if (!('origExportText' in btn.dataset)) btn.dataset.origExportText = labelEl.textContent;
     if (!('origExportTitle' in btn.dataset)) btn.dataset.origExportTitle = btn.title || '';
     if (btn._exportRestoreTimer) {
         window.clearTimeout(btn._exportRestoreTimer);
@@ -1948,9 +1983,10 @@ async function exportCard(card, triggerBtn = null) {
     const prevScrollTop = scrollBody ? scrollBody.scrollTop : 0;
     btn.classList.add('is-busy');
     btn.title = '點擊取消導出';
-    btn.textContent = '準備中 (取消)';
+    labelEl.textContent = '準備中 (取消)';
 
     let finalLabel = '導出失敗';
+    let restoreExportButtons = null;
     try {
         const htmlToImage = await raceWithSignalAndTimeout(
             loadImageExportLibrary(),
@@ -1965,7 +2001,8 @@ async function exportCard(card, triggerBtn = null) {
         }
         if (signal.aborted) throw createAbortError(signal.reason);
 
-        btn.textContent = '導出中 (取消)';
+        labelEl.textContent = '導出中 (取消)';
+        restoreExportButtons = swapExportButtons(card, btn);
         const exportFonts = await buildSubsetFontEmbedCSS(card, signal);
         const fontEmbedCSS = exportFonts.css;
         if (signal.aborted) throw createAbortError(signal.reason);
@@ -2008,15 +2045,17 @@ async function exportCard(card, triggerBtn = null) {
             if (error?.message) showFloatingNotice(`導出失敗：${error.message}`, { isError: true, duration: 3500 });
         }
     } finally {
+        restoreExportButtons?.();
+        restoreExportButtons = null;
         btn._exportController = null;
         btn.classList.remove('is-busy');
         btn.title = btn.dataset.origExportTitle || '';
         card.classList.remove('is-exporting');
         if (scrollBody) scrollBody.scrollTop = prevScrollTop;
-        btn.textContent = finalLabel;
+        labelEl.textContent = finalLabel;
         btn.disabled = true;
         btn._exportRestoreTimer = window.setTimeout(() => {
-            btn.textContent = originalText;
+            labelEl.textContent = originalText;
             btn.disabled = false;
             btn._exportRestoreTimer = null;
         }, finalLabel === '已取消' ? 900 : 1500);
@@ -2070,16 +2109,20 @@ function setLoadProgress(percent = null) {
     if (percent === false) {
         wrap.hidden = true;
         wrap.classList.remove('is-indeterminate');
+        wrap.removeAttribute('aria-valuenow');
         return;
     }
     wrap.hidden = false;
     const bar = wrap.firstElementChild;
     if (percent == null || !Number.isFinite(percent)) {
         wrap.classList.add('is-indeterminate');
+        wrap.removeAttribute('aria-valuenow');
         if (bar) bar.style.width = '';
     } else {
         wrap.classList.remove('is-indeterminate');
-        if (bar) bar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+        const value = Math.max(0, Math.min(100, percent));
+        wrap.setAttribute('aria-valuenow', String(Math.round(value)));
+        if (bar) bar.style.width = `${value}%`;
     }
 }
 
@@ -2108,12 +2151,20 @@ function syncClearButton() {
         clearBtn.title = getSelectedMode() === 'batch' ? '清空輸入（可用Ctrl+Z恢復）' : '清空輸入(Esc)';
     }
     const sampleBtn = $('fillSampleBtn');
+    const sampleWrap = $('fillSampleWrap');
     if (sampleBtn) {
         const def = MODE_DEFAULTS[getSelectedMode()] || MODE_DEFAULTS.default;
         sampleBtn.hidden = hasText;
         sampleBtn.disabled = !dictionaryReady;
         sampleBtn.title = def.tip;
+        if (sampleWrap) {
+            sampleWrap.hidden = hasText;
+            // 禁用態按鈕不派發滑鼠事件，提示掛在外層容器上才顯示得出來。
+            sampleWrap.title = dictionaryReady ? def.tip : '字庫加載完成後可用';
+        }
     }
+    const searchBtn = $('searchBtn');
+    if (searchBtn) searchBtn.title = getSelectedMode() === 'batch' ? '查詢（Ctrl+Enter）' : '查詢（Enter）';
     syncBatchCharCount();
 }
 
@@ -2126,7 +2177,10 @@ function applyModeSample(mode = getSelectedMode()) {
     searchDict(true);
 }
 
+let searchInFlight = false;
+
 function triggerUserSearch() {
+    if (searchInFlight) return;
     if (!dictionaryReady) {
         if (getSearchInputValue().trim() || hasActiveFilters()) {
             pendingUserSearch = true;
@@ -2137,7 +2191,12 @@ function triggerUserSearch() {
     }
     if (extraLoadFailed && !extraLoaded) extraLoadFailed = false;
     pendingUserSearch = false;
-    searchDict(true, { recordHistory: true });
+    searchInFlight = true;
+    try {
+        searchDict(true, { recordHistory: true });
+    } finally {
+        searchInFlight = false;
+    }
 }
 
 const getActiveFilterCount = () => Object.values(activeFilters).reduce((n, s) => n + s.size, 0);
@@ -2177,6 +2236,7 @@ function renderPhonologyFilterPanel() {
         btn.hidden = hideFilter;
         btn.classList.toggle('is-active', filterPanelOpen || count > 0);
         btn.classList.toggle('is-open', !hideFilter && filterPanelOpen);
+        btn.setAttribute('aria-expanded', String(!hideFilter && filterPanelOpen));
     }
     if (badge) {
         badge.textContent = String(count);
@@ -2229,9 +2289,21 @@ function syncNavButtons() {
     const isWelcome = !isSyllable && !currentQuery && !_batchState && (!hasActiveFilters() || getSelectedMode() === 'batch');
     document.body.classList.toggle('is-syllable-view', isSyllable);
     for (const [id, active] of [['welcomeBtn', isWelcome], ['syllableTableBtn', isSyllable]]) {
-        $(id)?.classList.toggle('is-active', active);
+        const el = $(id);
+        if (!el) continue;
+        el.classList.toggle('is-active', active);
+        el.setAttribute('aria-pressed', String(active));
     }
     renderPhonologyFilterPanel();
+    syncDocumentTitle();
+}
+
+function syncDocumentTitle() {
+    let prefix = '';
+    if (activePageView === 'syllable') prefix = '音節表';
+    else if (currentQuery) prefix = currentMode === 'batch' ? '批量標音' : clipText(currentQuery, 24);
+    else if (hasActiveFilters()) prefix = '音韻篩選';
+    document.title = prefix ? `${prefix}｜PBOC 上古漢語查詢` : BASE_DOC_TITLE;
 }
 
 function resetPendingSearch() {
@@ -2287,7 +2359,8 @@ let savedDictScrollY = 0;
 function openSyllableTableView(updateUrl = true) {
     if (activePageView === 'dict') savedDictScrollY = window.scrollY;
     activePageView = 'syllable';
-    $('searchHistory')?.replaceChildren();
+    const historySection = $('searchHistory');
+    if (historySection) { historySection.replaceChildren(); historySection.hidden = true; }
     clearRegexError();
     syncNavButtons();
     renderSyllableTable();
@@ -2340,7 +2413,7 @@ function syncSearchModeUI() {
     document.querySelector('.search-container')?.classList.toggle('is-batch', isBatch);
 
     if (dictionaryReady) {
-        if (!isBatch) searchInput.placeholder = def.placeholder;
+        if (!isBatch) searchInput.placeholder = (NARROW_MQ?.matches && def.short) || def.placeholder;
         if (batchInput) batchInput.placeholder = MODE_DEFAULTS.batch.placeholder;
     }
     renderPhonologyFilterPanel();
@@ -2580,6 +2653,10 @@ function handleResultsClick(event) {
     }
 
     if (hit('[data-clear-all-filters]')) return clearAllFilters(true);
+    const retryModeBtn = hit('[data-retry-mode]');
+    if (retryModeBtn) return applySearch(currentQuery, retryModeBtn.dataset.retryMode || 'default');
+    const jumpBtn = hit('[data-jump-result]');
+    if (jumpBtn) return jumpToResult(jumpBtn.dataset.jumpResult);
     if (hit('[data-retry-extra]')) {
         if (!dictionaryReady) return initDictionary();
         return ensureExtraLoaded({ forceRetry: true, silent: false });
@@ -2671,12 +2748,15 @@ function updateDataUpdatedAt(timestamps) {
         : '資料最後更新：無法取得';
 }
 
+const welcomePage = $('welcomePage');
+
 function renderWelcomePage(withHistory = false) {
     const resultsDiv = $('results');
-    const template = $('welcomeTemplate');
-    if (!resultsDiv || !template) return;
+    if (!resultsDiv || !welcomePage) return;
 
-    resultsDiv.replaceChildren(template.content.cloneNode(true));
+    welcomePage.hidden = false;
+    resultsDiv.replaceChildren(welcomePage);
+    announceResults('');
     if (withHistory) renderSearchHistory();
 }
 
@@ -3133,6 +3213,7 @@ function renderSearchHistory() {
     const container = $('searchHistory');
     if (!container) return;
     const history = readSearchHistory();
+    container.hidden = !history.length;
     if (!history.length) { container.replaceChildren(); return; }
 
     container.innerHTML = `
@@ -3146,7 +3227,7 @@ function renderSearchHistory() {
             return `<li class="history-item" tabindex="0" data-query="${safeQ}" data-mode="${escapeHtml(h.mode)}">
                 <span class="history-item-query" title="${safeQ}">${safeQ}</span>
                 ${h.mode !== 'default' ? `<span class="history-item-mode">${escapeHtml(modeLabel)}</span>` : ''}
-                <button class="history-item-delete" type="button" title="刪除">&times;</button>
+                <button class="history-item-delete" type="button" title="刪除" aria-label="刪除此條歷史"><svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
             </li>`;
         }).join('')}</ul>`;
 }
@@ -3205,17 +3286,20 @@ function createPaginationBar(total, position = 'top', includeOptions = position 
     const end = Math.min(total, currentPage * pageSize);
     const bar = document.createElement('nav');
     bar.className = `pagination-bar ${position}`;
+    bar.setAttribute('aria-label', '分頁導覽');
 
-    const optionsHtml = includeOptions
-        ? `<div class="pagination-options">${renderSelectControl(
+    const showSize = total > PAGE_SIZE_OPTIONS[0];
+    const showSort = total > 1;
+    const optionsHtml = includeOptions && (showSize || showSort)
+        ? `<div class="pagination-options">${showSize ? renderSelectControl(
             'pagination-size', '每頁', PAGE_SIZE_OPTIONS.map(s => ({ value: s, label: `${s}條` })), pageSize, 'page-size'
-        )}${renderSelectControl('sort-select', '排序', SORT_OPTIONS, currentSort, 'sort-select')}</div>`
+        ) : ''}${showSort ? renderSelectControl('sort-select', '排序', SORT_OPTIONS, currentSort, 'sort-select') : ''}</div>`
         : '';
 
     let pagesHtml = '';
     if (totalPages > 1) {
         const pageBtn = (label, page, disabled = false, active = false, cls = '') =>
-            `<button type="button"${cls ? ` class="${cls}"` : ''}${disabled ? ' disabled' : ''}${active ? '' : ` data-page="${page}"`}>${label}</button>`;
+            `<button type="button"${cls ? ` class="${cls}"` : ''}${disabled ? ' disabled' : ''}${active ? ' aria-current="page"' : ` data-page="${page}"`}>${label}</button>`;
         let last = 0;
         const nums = pageWindow(currentPage, totalPages).map(page => {
             const gap = page - last > 1 ? '<span class="pagination-ellipsis">…</span>' : '';
@@ -3231,8 +3315,39 @@ function createPaginationBar(total, position = 'top', includeOptions = position 
         }</div>`;
     }
 
-    bar.innerHTML = `<div class="pagination-summary">找到<b>${total}</b>條，顯示<b>${start}–${end}</b>條 / 第<b>${currentPage}</b>頁，共<b>${totalPages}</b>頁</div>${optionsHtml}${pagesHtml}`;
+    const summary = totalPages > 1
+        ? `共<b>${total}</b>條<span class="pagination-sep" aria-hidden="true">·</span>第<b>${start}–${end}</b>條`
+        : `共<b>${total}</b>條`;
+    bar.innerHTML = `<div class="pagination-summary">${summary}</div>${optionsHtml}${pagesHtml}`;
+    if (!optionsHtml && !pagesHtml) bar.classList.add('is-plain');
+    if (pagesHtml) bar.classList.add('has-pages');
     return bar;
+}
+
+function createResultIndex(items, startIndex) {
+    const nav = document.createElement('nav');
+    nav.className = 'result-index';
+    nav.setAttribute('aria-label', '本頁字頭索引');
+    nav.innerHTML = `<span class="result-index-label" aria-hidden="true">本頁</span><div class="result-index-list">${items.map((it, i) => {
+        const reading = [it.y, it.p].filter(Boolean).join(' / ');
+        return `<button type="button" class="result-index-btn" data-jump-result="${startIndex + i}" title="${escapeHtml(reading ? `${it.z} ${reading}` : it.z || '')}">${escapeHtml(it.z || '？')}</button>`;
+    }).join('')}</div>`;
+    return nav;
+}
+
+function jumpToResult(index) {
+    const card = document.getElementById(`result-${index}`);
+    if (!card) return;
+    const sticky = document.querySelector('.search-container');
+    const stickyH = sticky && getComputedStyle(sticky).position === 'sticky' ? sticky.getBoundingClientRect().height : 0;
+    card.style.scrollMarginTop = `${Math.ceil(stickyH) + 10}px`;
+    const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    card.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+    card.focus({ preventScroll: true });
+    card.classList.remove('is-jump-target');
+    void card.offsetWidth;
+    card.classList.add('is-jump-target');
+    card.addEventListener('animationend', () => card.classList.remove('is-jump-target'), { once: true });
 }
 
 function renderItemSectionsHtml(item) {
@@ -3282,7 +3397,7 @@ function renderResultCard(item, idx, animate = true) {
     const rhymeUrl = `https://suzukish.sakura.ne.jp/search/xianqin/index.php?yunzi=${enc}`;
 
     let tags = '';
-    if (item.a) tags += `<button class="tag xiesheng-tag" type="button" data-exact-search="${safeA}" title="點擊查找同諧聲域字">諧聲域: ${safeA}</button>`;
+    if (item.a) tags += `<button class="tag xiesheng-tag" type="button" data-exact-search="${safeA}" title="點擊查找同諧聲域字">諧聲域：${safeA}</button>`;
     if (item.s === 1) tags += `<a class="tag rhyme-tag" href="${rhymeUrl}" target="_blank" rel="noopener noreferrer" title="在先秦兩漢韻部資料庫查閱詩經韻">見詩經韻</a>`;
     if (item.q === 1) tags += `<a class="tag rhyme-tag" href="${rhymeUrl}" target="_blank" rel="noopener noreferrer" title="在先秦兩漢韻部資料庫查閱戰國韻">見戰國韻</a>`;
 
@@ -3296,12 +3411,12 @@ function renderResultCard(item, idx, animate = true) {
                 <div class="phonetic-row">
                     <span class="phonetic-label">擬音</span>
                     <span class="phonetic-value">${safeY}</span>
-                    ${item.y ? `<button class="copy-btn" type="button" data-copy-text="${safeY}" title="複製擬音">複製</button>` : ''}
+                    ${item.y ? `<button class="copy-btn" type="button" data-copy-text="${safeY}" title="複製擬音">${ICON_COPY}<span class="btn-label">複製</span></button>` : ''}
                 </div>
                 <div class="phonetic-row">
                     <span class="phonetic-label">拼音</span>
                     <span class="pinyin-value">${safeP}</span>
-                    ${item.p ? `<button class="copy-btn" type="button" data-copy-text="${safeP}" title="複製拼音">複製</button>` : ''}
+                    ${item.p ? `<button class="copy-btn" type="button" data-copy-text="${safeP}" title="複製拼音">${ICON_COPY}<span class="btn-label">複製</span></button>` : ''}
                 </div>
                 ${item.m ? `
                 <div class="phonetic-row">
@@ -3311,27 +3426,52 @@ function renderResultCard(item, idx, animate = true) {
             </div>
             <div class="char-banner-footer">
                 ${tags ? `<div class="char-tags">${tags}</div>` : ''}
-                <button class="export-btn" type="button" title="導出爲圖片">📷 導出</button>
+                <button class="export-btn" type="button" title="導出爲圖片"><svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/><path d="M8 2.5v7.5M5 7l3 3 3-3"/></svg><span class="btn-label">導出</span></button>
             </div>
         </div>
         <div class="card-body">${renderItemSectionsHtml(item)}</div>`;
     return card;
 }
 
-function renderPaginatedResults(updateUrl = true, shouldScroll = false, { replaceUrl = false, animate = true } = {}) {
+function announceResults(text) {
+    const el = $('resultsStatus');
+    if (el) el.textContent = text;
+}
+
+function renderPaginatedResults(...args) {
+    const resultsDiv = $('results');
+    if (resultsDiv) resultsDiv.setAttribute('aria-busy', 'true');
+    try {
+        renderPaginatedResultsInner(...args);
+    } finally {
+        if (resultsDiv) resultsDiv.setAttribute('aria-busy', 'false');
+    }
+}
+
+function renderPaginatedResultsInner(updateUrl = true, shouldScroll = false, { replaceUrl = false, animate = true } = {}) {
     const resultsDiv = $('results');
     resultsDiv.replaceChildren();
-    if (!currentQuery && !hasActiveFilters()) return;
+    if (!currentQuery && !hasActiveFilters()) {
+        announceResults('');
+        return;
+    }
 
     if (!currentResults.length) {
-        const filterHint = hasActiveFilters()
-            ? `<br><button type="button" class="btn-outline is-danger no-result-reset-btn" data-clear-all-filters="true">清除音韻篩選條件 (${getActiveFilterCount()})</button>`
-            : '';
         const queryTitle = currentQuery ? `未找到“${escapeHtml(currentQuery)}”的相關條目` : '未找到符合當前音韻篩選條件的條目';
         const subHint = currentQuery && CJK_RE.test(currentQuery)
             ? '本表按傳世繁體字頭收錄，若輸入簡體字請改用對應繁體重試；亦可切換搜索模式或放寬篩選條件'
             : '可嘗試調整關鍵字、切換搜索模式或放寬音韻篩選條件';
-        resultsDiv.innerHTML = `<div class="no-result">${queryTitle}<br><span>${subHint}</span>${filterHint}</div>`;
+        const retryModes = !currentQuery ? []
+            : currentMode === 'meaning' ? ['default']
+                : [currentMode !== 'default' && 'default', CJK_RE.test(currentQuery) && 'meaning'].filter(Boolean);
+        const retryLabels = { default: '改用默認模式查字頭', meaning: '在釋義與注釋中反查' };
+        const actionsHtml = retryModes.map(m =>
+            `<button type="button" class="btn-outline" data-retry-mode="${m}">${retryLabels[m]}</button>`
+        ).join('') + (hasActiveFilters()
+            ? `<button type="button" class="btn-outline is-danger" data-clear-all-filters="true">清除音韻篩選條件 (${getActiveFilterCount()})</button>`
+            : '');
+        resultsDiv.innerHTML = `<div class="no-result"><p class="no-result-title">${queryTitle}</p><p class="no-result-hint">${subHint}</p>${actionsHtml ? `<div class="no-result-actions">${actionsHtml}</div>` : ''}</div>`;
+        announceResults(currentQuery ? `未找到“${currentQuery}”的相關條目` : '未找到符合當前音韻篩選條件的條目');
         if (updateUrl) updateSearchUrl({ replace: replaceUrl });
         return;
     }
@@ -3343,14 +3483,21 @@ function renderPaginatedResults(updateUrl = true, shouldScroll = false, { replac
     const displayResults = sortedResults.slice(startIndex, startIndex + pageSize);
 
     resultsDiv.appendChild(createPaginationBar(sortedResults.length, 'top'));
+    if (displayResults.length >= RESULT_INDEX_MIN) resultsDiv.appendChild(createResultIndex(displayResults, startIndex));
     const fragment = document.createDocumentFragment();
-    displayResults.forEach((item, idx) => fragment.appendChild(renderResultCard(item, idx, animate)));
+    displayResults.forEach((item, idx) => {
+        const card = renderResultCard(item, idx, animate);
+        card.id = `result-${startIndex + idx}`;
+        card.tabIndex = -1;
+        fragment.appendChild(card);
+    });
     resultsDiv.appendChild(fragment);
 
     if (sortedResults.length > pageSize) {
         resultsDiv.appendChild(createPaginationBar(sortedResults.length, 'bottom', false));
     }
 
+    announceResults(`找到${sortedResults.length}條，顯示第${startIndex + 1}–${startIndex + displayResults.length}條，第${currentPage}頁，共${totalPages}頁`);
     if (updateUrl) updateSearchUrl({ replace: replaceUrl });
     if (shouldScroll) {
         document.querySelector('.search-container')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3414,7 +3561,8 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
     resultsDiv.replaceChildren();
     clearRegexError();
 
-    $('searchHistory')?.replaceChildren();
+    const historySection = $('searchHistory');
+    if (historySection) { historySection.replaceChildren(); historySection.hidden = true; }
 
     if (mode === 'batch') {
         renderBatchResults(query);
@@ -3457,8 +3605,8 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
         if (isRegexMode) {
             const result = safeRegex(regexMatch ? regexMatch[1] : query, regexMatch ? regexMatch[2] : '');
             if (!result.ok) {
-                regexErrorDiv.textContent = result.msg;
                 regexErrorDiv.hidden = false;
+                regexErrorDiv.textContent = result.msg;
                 if (updateUrl) updateSearchUrl({ replace: true });
                 return;
             }
@@ -3570,7 +3718,7 @@ function renderSyllableInspector(cell) {
                     <span class="insp-phonetic">${escapeHtml(sg.y)}</span>
                     <span class="insp-pinyin">${escapeHtml(sg.p)}</span>
                     <span class="syl-insp-count">共${sg.items.length}字</span>
-                    <button type="button" class="btn-outline syl-insp-lookup-btn" data-exact-search="${escapeHtml(sg.y)}">在字典查看↗</button>
+                    <button type="button" class="btn-outline syl-insp-lookup-btn" data-exact-search="${escapeHtml(sg.y)}" title="在字典中查看擬音 ${escapeHtml(sg.y)} 的全部條目">在字典中查看</button>
                 </div>
                 <div class="syl-insp-chars">${charsHtml}</div>
             </div>`;
@@ -3584,13 +3732,13 @@ function renderSyllableInspector(cell) {
         <div class="inspector-panel">
             <div class="panel-header">
                 <div class="inspector-title">
-                    <span class="panel-badge">音節格詳情</span>
-                    <strong>聲母${escapeHtml(cell.initial)} - 介音${escapeHtml(medDef?.label || '∅')} - 韻基 ${escapeHtml(rowDef?.label || cell.tableRow)}</strong>
-                    <span class="inspector-sub">（共${sylGroups.length}小韻，${cell.items.length}條字音）</span>
+                    <span class="panel-badge">音節格</span>
+                    <strong class="syl-insp-coords">聲母 <span>${escapeHtml(cell.initial)}-</span><i aria-hidden="true">·</i>介音 <span>${escapeHtml(medDef?.label || '∅')}</span><i aria-hidden="true">·</i>韻基 <span>${escapeHtml(rowDef?.label || cell.tableRow)}</span></strong>
+                    <span class="inspector-sub">共${sylGroups.length}小韻、${cell.items.length}條字音</span>
                 </div>
                 <div class="inspector-actions">
                     ${extraStatusBtn}
-                    <button type="button" class="btn-outline" data-close-syl-inspector="true">×</button>
+                    <button type="button" class="btn-outline inspector-close-btn" data-close-syl-inspector="true" title="關閉（Esc）" aria-label="關閉音節格詳情">${ICON_CLOSE}</button>
                 </div>
             </div>
             <div class="syllable-inspector-body">${groupsHtml}</div>
@@ -3705,7 +3853,7 @@ function buildSyllableGridHtml(cells) {
                         if (itemMatchesQ(it)) matchedItemCount++;
                     }
                 }
-                return `<td class="syl-cell" data-syl-cell="${escapeHtml(cellKey)}" tabindex="0" role="button" title="點擊查看${escapeHtml(init)}-${escapeHtml(medDef.code)}${escapeHtml(rowDef.label)}的小韻與釋義">${renderCellInner(cell)}</td>`;
+                return `<td class="syl-cell" data-syl-cell="${escapeHtml(cellKey)}" tabindex="0" role="button" aria-pressed="${cellKey === syllableTableState.activeCellKey}" title="點擊查看${escapeHtml(init)}-${escapeHtml(medDef.code)}${escapeHtml(rowDef.label)}的小韻與釋義">${renderCellInner(cell)}</td>`;
             }).join('');
 
             tbodyHtml += `<tr class="syl-tr${mIdx === 0 ? ' is-group-start' : ''}">${leadCell}${medCell}${dataCells}</tr>`;
@@ -3717,7 +3865,7 @@ function buildSyllableGridHtml(cells) {
         return { html: '<div class="no-result">當前篩選條件下無匹配音節</div>', stats };
     }
 
-    const groupHeadersHtml = visibleGroups.map(g => `<th colspan="${g.visibleInitials.length}" data-syl-group-head="${escapeHtml(g.key)}">${escapeHtml(g.label)}</th>`).join('');
+    const groupHeadersHtml = visibleGroups.map(g => `<th colspan="${g.visibleInitials.length}" data-syl-group-head="${escapeHtml(g.key)}"><span class="syl-group-label">${escapeHtml(g.label)}</span></th>`).join('');
     const initHeadersHtml = visibleInitials.map(init => `<th scope="col">${escapeHtml(init)}-</th>`).join('');
     const jumpBarHtml = visibleGroups.length > 1 ? `
         <div class="syl-jump-bar">
@@ -3768,9 +3916,18 @@ function jumpToSyllableGroup(groupKey) {
 function markActiveSyllableCell(root) {
     const view = root?.classList.contains('syl-grid-view') ? root : root?.querySelector('.syl-grid-view:not(.is-cached)');
     if (!view) return;
-    view.querySelectorAll('.syl-cell.is-active').forEach(el => el.classList.remove('is-active'));
+    view.querySelectorAll('.syl-cell.is-active').forEach(el => {
+        el.classList.remove('is-active');
+        el.setAttribute('aria-pressed', 'false');
+    });
     const key = syllableTableState.activeCellKey;
-    if (key) view.querySelector(`.syl-cell[data-syl-cell="${CSS.escape(key)}"]`)?.classList.add('is-active');
+    if (key) {
+        const cell = view.querySelector(`.syl-cell[data-syl-cell="${CSS.escape(key)}"]`);
+        if (cell) {
+            cell.classList.add('is-active');
+            cell.setAttribute('aria-pressed', 'true');
+        }
+    }
 }
 
 function paintSyllableGrid() {
@@ -3821,6 +3978,7 @@ function paintSyllableGrid() {
     markActiveSyllableCell(next);
     const nextWrap = next.querySelector('.syllable-grid-wrap');
     if (nextWrap) {
+        nextWrap.style.setProperty('--syl-sticky-left', `${getSyllableStickyLeft(nextWrap)}px`);
         if (hasSearch) {
             const firstHit = nextWrap.querySelector('.syl-hit, .syl-ipa-pill.is-hit')?.closest('.syl-cell')
                 || nextWrap.querySelector('.syl-cell[data-syl-cell]');
@@ -3861,11 +4019,13 @@ function renderSyllableTable() {
         resultsDiv.innerHTML = `
             <div class="syllable-table-container">
                 <div class="syllable-header-card">
-                    <button type="button" class="btn-outline syllable-return-btn" data-return-to-search="true">← 返回查詢</button>
                     <div class="panel-header syllable-header-top">
-                        <div>
-                            <h2 class="syllable-title">音節表</h2>
-                            <p class="syllable-subtitle"></p>
+                        <div class="syllable-heading">
+                            <button type="button" class="btn-outline syllable-return-btn" data-return-to-search="true" title="返回字典查詢" aria-label="返回字典查詢">${ICON_BACK}<span class="btn-label">返回</span></button>
+                            <div>
+                                <h2 class="syllable-title">音節表</h2>
+                                <p class="syllable-subtitle"></p>
+                            </div>
                         </div>
                         <div class="syllable-legend">
                             <span class="legend-item"><i class="legend-dot tone-ping"></i>平聲</span>
@@ -4089,7 +4249,7 @@ function renderBatchInspector(state) {
                 </div>
                 <div class="inspector-actions">
                     <button type="button" class="btn-outline" data-char-search="${safeChar}">查閱詞條</button>
-                    <button type="button" class="btn-outline" data-close-inspector="true">×</button>
+                    <button type="button" class="btn-outline inspector-close-btn" data-close-inspector="true" title="關閉（Esc）" aria-label="關閉讀音面板">${ICON_CLOSE}</button>
                 </div>
             </div>
             <ul class="batch-reading-list">${readingsHtml}</ul>
@@ -4267,12 +4427,14 @@ function renderBatchResults(text) {
 
     if (!rows.length) {
         resultsDiv.innerHTML = '<div class="no-result">未找到可標音的漢字<br><span>請輸入包含漢字的文本</span></div>';
+        announceResults('未找到可標音的漢字，請輸入包含漢字的文本');
         return;
     }
 
     const totalChars = rows.length;
     const foundChars = rows.filter(r => r.items.length > 0).length;
     const polyphoneChars = rows.filter(r => r.items.length > 1).length;
+    announceResults(`批量標音完成：共${totalChars}字，${foundChars}字有標音，${polyphoneChars}字為多音字`);
     const truncationNote = state.totalInputLen > BATCH_MAX_LENGTH ? `，已截取前${BATCH_MAX_LENGTH}字` : '';
     const outputLimitNotice = state.totalInputLen > BATCH_MAX_LENGTH
         ? `<p class="batch-limit-notice batch-output-limit">本次結果、複製與導出僅含前${BATCH_MAX_LENGTH}字（含標點與換行），其餘${state.totalInputLen - BATCH_MAX_LENGTH}字未處理</p>`
@@ -4293,7 +4455,7 @@ function renderBatchResults(text) {
                 <div class="view-switch">${renderOptionButtons([
                     { val: 'clause', label: '句尾韻腳', title: '自動分析每句句尾韻腳並著色' },
                     { val: 'all',    label: '全篇同韻', title: '對全篇所有同韻部漢字著色' },
-                    { val: 'off',    label: '押韻: 關' },
+                    { val: 'off',    label: '不標韻', title: '關閉押韻分析' },
                 ], batchRhymeMode, 'batch-rhyme')}</div>
                 ${batchRhymeMode === 'clause' ? `
                 <button type="button" class="batch-rhyme-opt-btn${batchIgnoreParticles ? ' is-active' : ''}" data-batch-particles="true" title="句尾遇到虛詞時，自動取前一字為韻腳">忽略句尾虛詞</button>
@@ -4302,7 +4464,7 @@ function renderBatchResults(text) {
             <div class="batch-actions-group">
                 <button type="button" data-batch-copy="text" title="複製為標音文本">複製標音文本</button>
                 <button type="button" data-batch-copy="tsv" title="複製為TSV格式">複製TSV</button>
-                <button type="button" data-batch-export="true" title="導出段落注音為圖片">📷 導出</button>
+                <button type="button" data-batch-export="true" title="導出段落注音為圖片"><svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/><path d="M8 2.5v7.5M5 7l3 3 3-3"/></svg><span class="btn-label">導出</span></button>
             </div>
             ${outputLimitNotice}
         </div>`;
@@ -4436,9 +4598,14 @@ function setupEventListeners() {
             if (e.key === 'Enter' && !e.isComposing && (!requireMod || e.ctrlKey || e.metaKey)) {
                 if (requireMod) e.preventDefault();
                 triggerUserSearch();
-            } else if (e.key === 'Escape' && !e.isComposing && !requireMod && el.value) {
-                e.preventDefault();
-                clearSearchInputOnly(true);
+            } else if (e.key === 'Escape' && !e.isComposing && !requireMod) {
+                if (filterPanelOpen) {
+                    e.preventDefault();
+                    toggleFilterPanel(false);
+                } else if (el.value) {
+                    e.preventDefault();
+                    clearSearchInputOnly(true);
+                }
             }
         });
     }
@@ -4471,6 +4638,7 @@ function setupEventListeners() {
         if (shouldClear) clearStaleSearchResults();
     });
     syncSearchModeUI();
+    NARROW_MQ?.addEventListener?.('change', syncSearchModeUI);
 
     $('dismissUpdateBtn')?.addEventListener('click', () => {
         const bar = $('updateBar');

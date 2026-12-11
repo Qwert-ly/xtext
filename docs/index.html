@@ -1,26 +1,37 @@
 <!DOCTYPE html>
-<html lang="zh-TW">
+<html lang="zh-Hant">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
     <meta name="theme-color" content="#f7f3ee" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#1c1a17" media="(prefers-color-scheme: dark)">
-    <meta property="og:title" content="Philology-Based Old Chinese（PBOC）">
+    <meta property="og:title" content="Philology-Based Old Chinese（PBOC）｜基於文獻的上古漢語查詢">
     <meta property="og:type" content="website">
+    <meta property="og:site_name" content="PBOC 上古漢語查詢">
+    <meta property="og:locale" content="zh_TW">
     <meta name="description" content="Philology-Based Old Chinese（PBOC，基於文獻的上古漢語）查詢工具，支持漢字、拼音、上古擬音、諧聲域多模式檢索">
+    <meta name="author" content="Nulll">
     <meta property="og:description" content="Philology-Based Old Chinese（PBOC，基於文獻的上古漢語）查詢工具，支持多模式檢索與上古音擬音查詢">
     <meta property="og:url" content="https://qwert-ly.github.io/xtext/">
     <meta property="og:image" content="https://qwert-ly.github.io/xtext/icons/icon-512.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="512">
+    <meta property="og:image:height" content="512">
+    <meta property="og:image:alt" content="PBOC 上古漢語查詢工具圖示">
     <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="Philology-Based Old Chinese（PBOC）｜基於文獻的上古漢語查詢">
+    <meta name="twitter:description" content="支持漢字、拼音、上古擬音、諧聲域與釋義的多模式檢索工具">
+    <meta name="twitter:image" content="https://qwert-ly.github.io/xtext/icons/icon-512.png">
+    <meta name="twitter:image:alt" content="PBOC 上古漢語查詢工具圖示">
     <link rel="canonical" href="https://qwert-ly.github.io/xtext/">
     <link rel="manifest" href="manifest.webmanifest">
     <meta name="application-name" content="PBOC查詢">
     <meta name="apple-mobile-web-app-title" content="PBOC查詢">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
-    <title>Philology-Based Old Chinese（PBOC）</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📜</text></svg>">
+    <title>Philology-Based Old Chinese（PBOC）｜基於文獻的上古漢語查詢</title>
+    <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
     <link rel="apple-touch-icon" href="icons/icon-192.png">
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@hanzi.pro/webfonts-shanggu-serif-tc@0.1.0/swap.css" media="print" onload="this.media='all'" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.href='https://unpkg.com/@hanzi.pro/webfonts-shanggu-serif-tc@0.1.0/swap.css';}" crossorigin="anonymous">
@@ -37,72 +48,109 @@
             document.documentElement.dataset.theme = t;
             var cs = document.querySelector('meta[name="color-scheme"]');
             if (cs) cs.setAttribute('content', t === 'dark' ? 'dark' : 'only light');
+            var tc = document.querySelectorAll('meta[name="theme-color"]');
+            for (var i = 0; i < tc.length; i++) tc[i].setAttribute('content', t === 'dark' ? '#1c1a17' : '#f7f3ee');
         })();
     </script>
-    <link rel="stylesheet" href="styles.css?v=bd7e61f261b20210">
-    <script src="script.js?v=7558f30e91923e44" defer></script>
+    <link rel="stylesheet" href="styles.css?v=e5672064a5df8708">
+    <script src="script.js?v=68a0460685118d94" defer></script>
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Philology-Based Old Chinese（PBOC）",
+        "alternateName": "基於文獻的上古漢語查詢",
+        "url": "https://qwert-ly.github.io/xtext/",
+        "description": "支持漢字、拼音、上古擬音、諧聲域與釋義的多模式檢索工具",
+        "inLanguage": "zh-Hant",
+        "applicationCategory": "ReferenceApplication",
+        "operatingSystem": "Any",
+        "isAccessibleForFree": true,
+        "author": {
+            "@type": "Person",
+            "name": "Nulll"
+        },
+        "sameAs": [
+            "https://zhuanlan.zhihu.com/p/12987993957",
+            "https://github.com/Qwert-ly/xtext"
+        ],
+        "image": "https://qwert-ly.github.io/xtext/icons/icon-512.png"
+    }
+    </script>
 </head>
 <body>
-    <nav class="top-bar">
+    <a class="skip-link" href="#results">跳到結果</a>
+    <nav class="top-bar" aria-label="頁面導覽">
         <div class="top-nav-links">
-            <button id="welcomeBtn" class="top-nav-btn is-active" type="button" title="查看首頁說明與字典凡例">
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3h4a1.5 1.5 0 0 1 1.5 1.5v8.5a1 1 0 0 0-1-1h-4.5z"/><path d="M13.5 3h-4A1.5 1.5 0 0 0 8 4.5v8.5a1 1 0 0 1 1-1h4.5z"/></svg>
+            <button id="welcomeBtn" class="top-nav-btn is-active" type="button" aria-pressed="true" title="查看首頁說明與字典凡例">
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3h4a1.5 1.5 0 0 1 1.5 1.5v8.5a1 1 0 0 0-1-1h-4.5z"/><path d="M13.5 3h-4A1.5 1.5 0 0 0 8 4.5v8.5a1 1 0 0 1 1-1h4.5z"/></svg>
                 <span>首頁說明</span>
             </button>
-            <button id="syllableTableBtn" class="top-nav-btn" type="button" title="查看交互式音節表（按聲韻四聲排列）">
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="1.2"/><path d="M2 6.5h12M6.5 2.5v11"/></svg>
+            <button id="syllableTableBtn" class="top-nav-btn" type="button" aria-pressed="false" title="查看交互式音節表（按聲韻四聲排列）">
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="1.2"/><path d="M2 6.5h12M6.5 2.5v11"/></svg>
                 <span>音節表</span>
             </button>
         </div>
         <div class="top-bar-actions">
             <button id="checkUpdateBtn" class="theme-toggle-btn update-btn" type="button"
                     title="檢查並拉取頁面與字庫更新">
-                <svg class="update-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/><path d="M13.5 2.5v2.8h-2.8"/></svg>
-                <span>檢查更新</span>
+                <svg class="update-icon" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/><path d="M13.5 2.5v2.8h-2.8"/></svg>
+                <span class="btn-label">檢查更新</span>
                 <span id="updateDot" class="update-dot" hidden aria-hidden="true"></span>
             </button>
-            <button id="themeToggle" class="theme-toggle-btn" type="button" title="切換明暗主題">
-                <svg id="themeIconMoon" class="theme-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7z"/></svg>
-                <svg id="themeIconSun" class="theme-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" hidden><circle cx="8" cy="8" r="3"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
-                <span id="themeLabel">深色</span>
+            <button id="themeToggle" class="theme-toggle-btn" type="button" title="切換明暗主題" aria-label="切換明暗主題">
+                <svg id="themeIconMoon" class="theme-icon" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7z"/></svg>
+                <svg id="themeIconSun" class="theme-icon" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" hidden><circle cx="8" cy="8" r="3"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
+                <span id="themeLabel" class="btn-label">切換深色</span>
             </button>
         </div>
     </nav>
+    <script>
+        (function () {
+            // Sync the toggle with the theme picked in <head>, avoiding a wrong icon/label until script.js runs.
+            var dark = document.documentElement.dataset.theme === 'dark';
+            document.getElementById('themeIconMoon').toggleAttribute('hidden', dark);
+            document.getElementById('themeIconSun').toggleAttribute('hidden', !dark);
+            document.getElementById('themeLabel').textContent = dark ? '切換淺色' : '切換深色';
+        })();
+    </script>
 
     <header class="page-header">
         <h1>
             <a href="https://zhuanlan.zhihu.com/p/12987993957" target="_blank" rel="noopener noreferrer">
-                <span class="project-english-line">Philology-Based Old Chinese</span>
+                <span class="project-english-line" lang="en">Philology-Based Old Chinese</span>
                 <span class="project-chinese-line">基於文獻的上古漢語</span>
-                <span class="project-acronym">PBOC</span>
+                <span class="project-acronym" lang="en">PBOC</span>
             </a>
         </h1>
     </header>
 
-    <section class="search-container">
+    <section class="search-container" role="search" aria-label="字庫查詢">
         <div class="search-box" id="searchBox">
             <input type="text" id="searchInput" placeholder="正在加載字庫…"
                    enterkeyhint="search"
-                   autocomplete="off" spellcheck="false" maxlength="100"
-                   title="按'/'快速回到搜索框">
+                   aria-label="查詢輸入" aria-keyshortcuts="/"
+                   autocomplete="off" spellcheck="false" maxlength="100">
             <textarea id="batchInput" rows="3" hidden
+                      aria-label="批量標音輸入" aria-describedby="batchInputMeta batchLimitNotice"
+                      aria-keyshortcuts="Control+Enter"
                       autocomplete="off" spellcheck="false"
                       placeholder="正在加載字庫…"></textarea>
             <div class="search-box-actions">
-                <kbd class="search-kbd-hint" title="按 / 快速回到搜索框">/</kbd>
-                <button id="fillSampleBtn" class="sample-fill-btn" type="button" disabled title="填入當前模式示例並查詢">示例</button>
-                <button id="clearSearchBtn" class="clear-search-btn" type="button" hidden title="清空輸入 (Esc)">✕</button>
-                <button id="searchBtn" type="button">查詢</button>
+                <kbd class="search-kbd-hint" title="按 / 快速回到搜索框"><span aria-hidden="true">/</span><span class="sr-only">按斜線鍵快速回到搜索框</span></kbd>
+                <span id="fillSampleWrap" class="sample-fill-wrap"><button id="fillSampleBtn" class="sample-fill-btn" type="button" disabled title="填入當前模式示例並查詢">示例</button></span>
+                <button id="clearSearchBtn" class="clear-search-btn" type="button" hidden title="清空輸入 (Esc)" aria-label="清空輸入"><svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                <button id="searchBtn" type="button" title="查詢（Enter）">查詢</button>
             </div>
-            <div id="loadProgress" class="load-progress" hidden><div class="load-progress-bar"></div></div>
+            <div id="loadProgress" class="load-progress" role="progressbar" aria-label="字庫加載進度" aria-valuemin="0" aria-valuemax="100" hidden><div class="load-progress-bar"></div></div>
         </div>
         <div id="batchInputMeta" class="batch-input-meta" hidden>
             <span id="batchCharCount">0 / 5000 字</span>
-            <span>Ctrl+Enter 查詢</span>
+            <span class="batch-kbd-hint">Ctrl+Enter 查詢</span>
         </div>
         <p id="batchLimitNotice" class="batch-limit-notice" hidden></p>
         <div class="search-controls-row">
-            <div class="search-options">
+            <div class="search-options" role="radiogroup" aria-label="搜索模式">
                 <label class="radio-label">
                     <input type="radio" name="searchMode" value="default" checked>
                     <span class="radio-btn">默認</span>
@@ -124,43 +172,48 @@
                     <span class="radio-btn">批量標音</span>
                 </label>
             </div>
-            <button id="filterToggleBtn" class="filter-trigger-btn" type="button" title="按聲母、介音、元音、韻尾、聲調與韻例組合篩選">
-                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h12M4.5 8h7M7 12h2"/></svg>
-                <span>音韻篩選</span>
+            <button id="filterToggleBtn" class="filter-trigger-btn" type="button" aria-expanded="false" aria-controls="phonologyFilterPanel" title="按聲母、介音、元音、韻尾、聲調與韻例組合篩選">
+                <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h12M4.5 8h7M7 12h2"/></svg>
+                <span class="btn-label">音韻篩選</span>
                 <span id="filterCountBadge" class="filter-count-badge" hidden>0</span>
-                <span class="filter-trigger-caret">▾</span>
+                <span class="filter-trigger-caret" aria-hidden="true">▾</span>
             </button>
         </div>
-        <p id="searchModeHelp" class="search-mode-help"></p>
     </section>
 
-    <section id="phonologyFilterPanel" class="phonology-filter-panel" hidden></section>
+    <section id="phonologyFilterPanel" class="phonology-filter-panel" aria-label="音韻篩選" hidden></section>
 
-    <div id="updateBar" hidden>
+    <div id="updateBar" role="status" hidden>
         <span id="updateBarText">字庫有新版本已下載至本地，重新載入即可使用</span>
         <div class="update-actions">
             <button id="reloadBtn" class="btn-reload" type="button">重新載入</button>
-            <button id="dismissUpdateBtn" class="btn-dismiss" type="button" title="關閉提示">✕</button>
+            <button id="dismissUpdateBtn" class="btn-dismiss" type="button" title="關閉提示" aria-label="關閉提示"><svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
         </div>
     </div>
 
-    <div id="extraStatus" hidden></div>
-    <div id="regexError" hidden></div>
+    <div id="extraStatus" role="status" aria-live="polite" hidden></div>
+    <div id="regexError" role="alert" hidden></div>
 
-    <section id="searchHistory"></section>
+    <section id="searchHistory" aria-label="最近查詢" hidden></section>
 
-    <main id="results">
-        <noscript><p>本查詢工具需要啟用 JavaScript 才能正常使用。</p></noscript>
-    </main>
-
-    <template id="welcomeTemplate">
-        <article class="welcome-page">
+    <main id="results" tabindex="-1">
+        <noscript><p class="noscript-notice">本查詢工具需要啟用 JavaScript 才能正常使用；下方說明仍可閱讀。</p></noscript>
+        <article class="welcome-page" id="welcomePage">
             <header class="welcome-intro">
                 <h2>說明</h2>
                 <p>本系統在Baxter、Sagart（2014）基礎上，吸收<a href="https://www.zhihu.com/question/611384252/answer/3127239134" target="_blank" rel="noopener noreferrer">羊系</a>、<a href="https://www.zhihu.com/question/366760315/answer/977989711" target="_blank" rel="noopener noreferrer">拆解小舌音聲母組</a>與<a href="https://zhuanlan.zhihu.com/p/679828961" target="_blank" rel="noopener noreferrer">清響音</a>等新進展，並結合押韻與假借有若干具體改動。本網站提供漢字、拼音、擬音、諧聲域與釋義檢索。</p>
+                <nav class="welcome-toc" aria-label="說明目錄">
+                    <span class="welcome-toc-label" aria-hidden="true">目錄</span>
+                    <a href="#welcome-materials">材料</a>
+                    <a href="#welcome-phonology">音系</a>
+                    <a href="#welcome-tables">資料表</a>
+                    <a href="#welcome-scope">收字標準</a>
+                    <a href="#welcome-conventions">字典表凡例</a>
+                    <button id="welcomeDetailsToggle" class="welcome-toc-toggle" type="button" aria-pressed="false" title="展開或收起說明中的全部摺疊段落">全部展開</button>
+                </nav>
             </header>
 
-            <section class="welcome-section">
+            <section class="welcome-section" id="welcome-materials" tabindex="-1">
                 <h3>材料</h3>
                 <p>四類材料按優先級排序：</p>
                 <ol class="welcome-list">
@@ -171,7 +224,7 @@
                 </ol>
             </section>
 
-            <section class="welcome-section">
+            <section class="welcome-section" id="welcome-phonology" tabindex="-1">
                 <h3>音系</h3>
                 <details class="welcome-details" open>
                     <summary>聲母概況</summary>
@@ -191,12 +244,12 @@
                 </details>
             </section>
 
-            <section class="welcome-section">
+            <section class="welcome-section" id="welcome-tables" tabindex="-1">
                 <h3><a href="https://zhuanlan.zhihu.com/p/12987993957" target="_blank" rel="noopener noreferrer">資料表</a></h3>
                 <dl class="welcome-definitions">
                     <div>
                         <dt>音節表</dt>
-                        <dd>黑色：平聲，藍色：上聲，紅色：去聲，灰色：入聲。“入聲”所代表的韻尾，具體看左側。</dd>
+                        <dd><span class="tone-key tone-ping"><span class="legend-dot" aria-hidden="true"></span>黑色：平聲</span>，<span class="tone-key tone-shang"><span class="legend-dot" aria-hidden="true"></span>藍色：上聲</span>，<span class="tone-key tone-qu"><span class="legend-dot" aria-hidden="true"></span>紅色：去聲</span>，<span class="tone-key tone-ru"><span class="legend-dot" aria-hidden="true"></span>灰色：入聲</span>。“入聲”所代表的韻尾，具體看左側。</dd>
                     </div>
                     <div>
                         <dt>字典表</dt>
@@ -210,7 +263,7 @@
                 <p class="welcome-note">押韻、字頻數據由程序導出，不能區分多音字之多音。「字頻」列實乃「出現該字的段落數」，不是一般的字頻。歸一化字頻：<code>100×(該字字頻／組最高字頻)<sup>0.5</sup></code>，可以調整公式另行計算。</p>
             </section>
 
-            <section class="welcome-section">
+            <section class="welcome-section" id="welcome-scope" tabindex="-1">
                 <h3>收字標準</h3>
                 <p>傳世文獻原則上收至西漢初年，含輯佚；另收通假語素及逐步整理的出土文獻。考慮到語料性質，對出土文獻的年代要求適當放寬（如放寬到景帝爲止的西漢早期，以容納馬王堆帛書《五十二病方》、天回醫簡等醫學文獻）。</p>
                 <details class="welcome-details">
@@ -229,7 +282,7 @@
                 </details>
             </section>
 
-            <section class="welcome-section">
+            <section class="welcome-section" id="welcome-conventions" tabindex="-1">
                 <h3>字典表凡例</h3>
                 <p>主要參考《漢語大詞典》《漢語大字典》，以數字列出各義項，義項下分點用①②③……。試圖兼顧簡明與全面，因此若有明顯的引申則酌情合併。</p>
                 <p>語料依出土文獻、後世語料有所補充，暫時考慮收錄《史記》（西漢中期）及以前傳世文獻的語素引申義。直引語料用西文引號“”表示，計入字頻（歸一化）統計。注疏與後世語料用直角引號「」表示。</p>
@@ -251,10 +304,85 @@
                 </details>
             </section>
         </article>
-    </template>
+    </main>
+    <script>if (location.search) document.getElementById('welcomePage').hidden = true;</script>
+    <div id="resultsStatus" class="sr-only" role="status" aria-live="polite"></div>
 
     <footer class="site-footer">
         <p id="dataUpdatedAt" class="data-updated-at">資料最後更新：讀取中…</p>
+        <nav class="footer-links" aria-label="相關連結">
+            <a href="https://zhuanlan.zhihu.com/p/12987993957" target="_blank" rel="noopener noreferrer">音節表說明</a>
+            <a href="https://github.com/Qwert-ly/xtext" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href="https://github.com/Qwert-ly/xtext/releases" target="_blank" rel="noopener noreferrer">完整數據下載</a>
+            <a href="https://creativecommons.org/licenses/by/4.0/deed.zh-hant" target="_blank" rel="noopener noreferrer" title="PBOC 數據以 CC BY 4.0 授權，引用請註明版本號">數據授權 CC BY 4.0</a>
+        </nav>
     </footer>
+
+    <button id="backToTopBtn" class="back-to-top" type="button" title="回到頂部" aria-label="回到頂部" hidden>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M3.5 8L8 3.5 12.5 8"/></svg>
+    </button>
+
+    <script>
+        (function () {
+            var welcome = document.getElementById('welcomePage');
+            var reduceMotion = function () {
+                return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+            };
+
+            document.addEventListener('click', function (e) {
+                var link = e.target instanceof Element ? e.target.closest('.welcome-toc a, .skip-link') : null;
+                if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                var target = document.getElementById(link.getAttribute('href').slice(1));
+                if (!target) return;
+                e.preventDefault();
+                if (link.classList.contains('skip-link')) { target.focus(); return; }
+                target.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' });
+                target.focus({ preventScroll: true });
+            });
+
+            var detailsToggle = document.getElementById('welcomeDetailsToggle');
+            var allDetails = function () { return welcome.querySelectorAll('details.welcome-details'); };
+            var syncDetailsToggle = function () {
+                var list = allDetails(), allOpen = list.length > 0;
+                for (var i = 0; i < list.length; i++) if (!list[i].open) { allOpen = false; break; }
+                detailsToggle.textContent = allOpen ? '全部收起' : '全部展開';
+                detailsToggle.setAttribute('aria-pressed', String(allOpen));
+            };
+            detailsToggle.addEventListener('click', function () {
+                var list = allDetails(), open = detailsToggle.getAttribute('aria-pressed') !== 'true';
+                for (var i = 0; i < list.length; i++) list[i].open = open;
+                syncDetailsToggle();
+            });
+            welcome.addEventListener('toggle', syncDetailsToggle, true);
+            syncDetailsToggle();
+
+            // 列印時展開全部摺疊段落，列印完恢復原狀。
+            var closedBeforePrint = [];
+            window.addEventListener('beforeprint', function () {
+                closedBeforePrint = Array.prototype.filter.call(allDetails(), function (d) { return !d.open; });
+                closedBeforePrint.forEach(function (d) { d.open = true; });
+            });
+            window.addEventListener('afterprint', function () {
+                closedBeforePrint.forEach(function (d) { d.open = false; });
+                closedBeforePrint = [];
+            });
+
+            // 長頁面（說明、結果列表）滾動一屏多後顯示「回到頂部」。
+            var topBtn = document.getElementById('backToTopBtn');
+            var ticking = false;
+            var updateTopBtn = function () {
+                ticking = false;
+                var show = window.scrollY > Math.max(640, window.innerHeight * 1.2);
+                if (topBtn.hidden === show) topBtn.hidden = !show;
+            };
+            window.addEventListener('scroll', function () {
+                if (!ticking) { ticking = true; window.requestAnimationFrame(updateTopBtn); }
+            }, { passive: true });
+            topBtn.addEventListener('click', function () {
+                window.scrollTo({ top: 0, behavior: reduceMotion() ? 'auto' : 'smooth' });
+            });
+            updateTopBtn();
+        })();
+    </script>
 </body>
 </html>
