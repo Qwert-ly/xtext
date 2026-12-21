@@ -52,8 +52,8 @@
             for (var i = 0; i < tc.length; i++) tc[i].setAttribute('content', t === 'dark' ? '#1c1a17' : '#f7f3ee');
         })();
     </script>
-    <link rel="stylesheet" href="styles.css?v=e5672064a5df8708">
-    <script src="script.js?v=68a0460685118d94" defer></script>
+    <link rel="stylesheet" href="styles.css?v=65584d6428bd379d">
+    <script src="script.js?v=a81c40e3994b85a4" defer></script>
     <script type="application/ld+json">
     {
         "@context": "https://schema.org",
@@ -79,6 +79,7 @@
     </script>
 </head>
 <body>
+    <script>if (/[?&](?:q|view)=./.test(location.search) || history.state?.pboc) document.body.classList.add('is-compact-header');</script>
     <a class="skip-link" href="#results">跳到結果</a>
     <nav class="top-bar" aria-label="頁面導覽">
         <div class="top-nav-links">
@@ -91,27 +92,33 @@
                 <span>音節表</span>
             </button>
         </div>
+        <a class="top-brand" href="https://zhuanlan.zhihu.com/p/12987993957" target="_blank" rel="noopener noreferrer" title="PBOC 基於文獻的上古漢語（查看專案說明）">
+            <span class="top-brand-acronym" lang="en">PBOC</span>
+            <span class="top-brand-name">基於文獻的上古漢語</span>
+        </a>
         <div class="top-bar-actions">
             <button id="checkUpdateBtn" class="theme-toggle-btn update-btn" type="button"
-                    title="檢查並拉取頁面與字庫更新">
+                    title="檢查並拉取頁面與字庫更新" aria-label="檢查並拉取頁面與字庫更新">
                 <svg class="update-icon" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/><path d="M13.5 2.5v2.8h-2.8"/></svg>
                 <span class="btn-label">檢查更新</span>
                 <span id="updateDot" class="update-dot" hidden aria-hidden="true"></span>
             </button>
-            <button id="themeToggle" class="theme-toggle-btn" type="button" title="切換明暗主題" aria-label="切換明暗主題">
-                <svg id="themeIconMoon" class="theme-icon" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7z"/></svg>
-                <svg id="themeIconSun" class="theme-icon" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" hidden><circle cx="8" cy="8" r="3"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
-                <span id="themeLabel" class="btn-label">切換深色</span>
+            <button id="themeToggle" class="theme-toggle-btn is-icon-only" type="button" title="切換明暗主題" aria-label="切換明暗主題">
+                <svg id="themeIconMoon" class="theme-icon" aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7z"/></svg>
+                <svg id="themeIconSun" class="theme-icon" aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" hidden><circle cx="8" cy="8" r="3"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
             </button>
         </div>
     </nav>
     <script>
         (function () {
-            // Sync the toggle with the theme picked in <head>, avoiding a wrong icon/label until script.js runs.
+            // Sync the toggle with the theme picked in <head>, avoiding a wrong icon/title until script.js runs.
             var dark = document.documentElement.dataset.theme === 'dark';
             document.getElementById('themeIconMoon').toggleAttribute('hidden', dark);
             document.getElementById('themeIconSun').toggleAttribute('hidden', !dark);
-            document.getElementById('themeLabel').textContent = dark ? '切換淺色' : '切換深色';
+            var btn = document.getElementById('themeToggle');
+            var tip = dark ? '切換為淺色主題' : '切換為深色主題';
+            btn.title = tip;
+            btn.setAttribute('aria-label', tip);
         })();
     </script>
 
@@ -127,9 +134,10 @@
 
     <section class="search-container" role="search" aria-label="字庫查詢">
         <div class="search-box" id="searchBox">
+            <svg class="search-lead-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4L13.6 13.6"/></svg>
             <input type="text" id="searchInput" placeholder="正在加載字庫…"
                    enterkeyhint="search"
-                   aria-label="查詢輸入" aria-keyshortcuts="/"
+                   aria-label="查詢輸入" aria-keyshortcuts="/" title="按 / 可快速聚焦搜索框"
                    autocomplete="off" spellcheck="false" maxlength="100">
             <textarea id="batchInput" rows="3" hidden
                       aria-label="批量標音輸入" aria-describedby="batchInputMeta batchLimitNotice"
@@ -137,16 +145,15 @@
                       autocomplete="off" spellcheck="false"
                       placeholder="正在加載字庫…"></textarea>
             <div class="search-box-actions">
-                <kbd class="search-kbd-hint" title="按 / 快速回到搜索框"><span aria-hidden="true">/</span><span class="sr-only">按斜線鍵快速回到搜索框</span></kbd>
+                <div id="batchInputMeta" class="batch-input-meta" hidden>
+                    <span id="batchCharCount">0 / 5000 字</span>
+                    <span class="batch-kbd-hint">Ctrl+Enter 標音</span>
+                </div>
                 <span id="fillSampleWrap" class="sample-fill-wrap"><button id="fillSampleBtn" class="sample-fill-btn" type="button" disabled title="填入當前模式示例並查詢">示例</button></span>
-                <button id="clearSearchBtn" class="clear-search-btn" type="button" hidden title="清空輸入 (Esc)" aria-label="清空輸入"><svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+                <button id="clearSearchBtn" class="clear-search-btn" type="button" hidden title="清空輸入（Esc）" aria-label="清空輸入"><svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
                 <button id="searchBtn" type="button" title="查詢（Enter）">查詢</button>
             </div>
             <div id="loadProgress" class="load-progress" role="progressbar" aria-label="字庫加載進度" aria-valuemin="0" aria-valuemax="100" hidden><div class="load-progress-bar"></div></div>
-        </div>
-        <div id="batchInputMeta" class="batch-input-meta" hidden>
-            <span id="batchCharCount">0 / 5000 字</span>
-            <span class="batch-kbd-hint">Ctrl+Enter 查詢</span>
         </div>
         <p id="batchLimitNotice" class="batch-limit-notice" hidden></p>
         <div class="search-controls-row">
@@ -179,6 +186,8 @@
                 <span class="filter-trigger-caret" aria-hidden="true">▾</span>
             </button>
         </div>
+        <div id="ipaQuickBar" class="ipa-quick-bar" role="group" aria-label="常用擬音符號快捷輸入" hidden></div>
+        <div id="activeFilterSummary" class="active-filter-summary" aria-label="已選音韻篩選條件" hidden></div>
     </section>
 
     <section id="phonologyFilterPanel" class="phonology-filter-panel" aria-label="音韻篩選" hidden></section>
@@ -200,10 +209,9 @@
         <noscript><p class="noscript-notice">本查詢工具需要啟用 JavaScript 才能正常使用；下方說明仍可閱讀。</p></noscript>
         <article class="welcome-page" id="welcomePage">
             <header class="welcome-intro">
-                <h2>說明</h2>
-                <p>本系統在Baxter、Sagart（2014）基礎上，吸收<a href="https://www.zhihu.com/question/611384252/answer/3127239134" target="_blank" rel="noopener noreferrer">羊系</a>、<a href="https://www.zhihu.com/question/366760315/answer/977989711" target="_blank" rel="noopener noreferrer">拆解小舌音聲母組</a>與<a href="https://zhuanlan.zhihu.com/p/679828961" target="_blank" rel="noopener noreferrer">清響音</a>等新進展，並結合押韻與假借有若干具體改動。本網站提供漢字、拼音、擬音、諧聲域與釋義檢索。</p>
+                <h2 class="sr-only">首頁說明</h2>
+                <p>本系統在Baxter、Sagart（2014）基礎上，吸收<a href="https://www.zhihu.com/question/611384252/answer/3127239134" target="_blank" rel="noopener noreferrer">羊系</a>、<a href="https://www.zhihu.com/question/366760315/answer/977989711" target="_blank" rel="noopener noreferrer">拆解小舌音聲母組</a>與<a href="https://zhuanlan.zhihu.com/p/679828961" target="_blank" rel="noopener noreferrer">清響音</a>等新進展，並結合押韻與假借有若干具體改動。</p>
                 <nav class="welcome-toc" aria-label="說明目錄">
-                    <span class="welcome-toc-label" aria-hidden="true">目錄</span>
                     <a href="#welcome-materials">材料</a>
                     <a href="#welcome-phonology">音系</a>
                     <a href="#welcome-tables">資料表</a>
@@ -305,17 +313,12 @@
             </section>
         </article>
     </main>
-    <script>if (location.search) document.getElementById('welcomePage').hidden = true;</script>
+    <section id="syllableView" class="syllable-view is-cached" aria-label="音節表" aria-hidden="true" tabindex="-1"></section>
+    <script>if (/[?&](?:q|view)=./.test(location.search) || history.state?.pboc) document.getElementById('welcomePage').hidden = true;</script>
     <div id="resultsStatus" class="sr-only" role="status" aria-live="polite"></div>
 
     <footer class="site-footer">
         <p id="dataUpdatedAt" class="data-updated-at">資料最後更新：讀取中…</p>
-        <nav class="footer-links" aria-label="相關連結">
-            <a href="https://zhuanlan.zhihu.com/p/12987993957" target="_blank" rel="noopener noreferrer">音節表說明</a>
-            <a href="https://github.com/Qwert-ly/xtext" target="_blank" rel="noopener noreferrer">GitHub</a>
-            <a href="https://github.com/Qwert-ly/xtext/releases" target="_blank" rel="noopener noreferrer">完整數據下載</a>
-            <a href="https://creativecommons.org/licenses/by/4.0/deed.zh-hant" target="_blank" rel="noopener noreferrer" title="PBOC 數據以 CC BY 4.0 授權，引用請註明版本號">數據授權 CC BY 4.0</a>
-        </nav>
     </footer>
 
     <button id="backToTopBtn" class="back-to-top" type="button" title="回到頂部" aria-label="回到頂部" hidden>
@@ -325,20 +328,6 @@
     <script>
         (function () {
             var welcome = document.getElementById('welcomePage');
-            var reduceMotion = function () {
-                return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-            };
-
-            document.addEventListener('click', function (e) {
-                var link = e.target instanceof Element ? e.target.closest('.welcome-toc a, .skip-link') : null;
-                if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                var target = document.getElementById(link.getAttribute('href').slice(1));
-                if (!target) return;
-                e.preventDefault();
-                if (link.classList.contains('skip-link')) { target.focus(); return; }
-                target.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' });
-                target.focus({ preventScroll: true });
-            });
 
             var detailsToggle = document.getElementById('welcomeDetailsToggle');
             var allDetails = function () { return welcome.querySelectorAll('details.welcome-details'); };
@@ -379,7 +368,7 @@
                 if (!ticking) { ticking = true; window.requestAnimationFrame(updateTopBtn); }
             }, { passive: true });
             topBtn.addEventListener('click', function () {
-                window.scrollTo({ top: 0, behavior: reduceMotion() ? 'auto' : 'smooth' });
+                window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
             });
             updateTopBtn();
         })();

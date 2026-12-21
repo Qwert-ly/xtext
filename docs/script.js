@@ -1,15 +1,14 @@
 const $ = id => document.getElementById(id);
 
 let dictData = [];
-const exactIndexes = { z: new Map(), p: new Map(), y: new Map(), a: new Map(), m: new Map() };
 const BASE_INDEX_KEYS = ['z', 'p', 'y', 'a'];
-const ALL_INDEX_KEYS = ['z', 'p', 'y', 'a', 'm'];
+const ALL_INDEX_KEYS = [...BASE_INDEX_KEYS, 'm'];
+const exactIndexes = Object.fromEntries(ALL_INDEX_KEYS.map(key => [key, new Map()]));
 
 const DICT_CACHE = 'pboc-dict-v1';
 const DICT_URLS = ['base.json.gz', 'extra.json.gz'];
 const DICT_VERSION_URL = 'data-version.json';
 const DICT_RELEASE_PREFIX = `${DICT_CACHE}-release-`;
-const LEGACY_CACHE_PREFIXES = ['nocm-', 'poc-'];
 const DICT_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
 const IS_LOCALHOST = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
 const SHELL_FALLBACK_URLS = ['index.html', 'styles.css', 'script.js'];
@@ -19,35 +18,35 @@ const MODE_DEFAULTS = {
     default: {
         label: '默認',
         text: '風雅頌',
-        placeholder: '示例：風雅頌（繁體字頭、擬音、拼音、諧聲域分詞檢索）',
-        short: '示例：風雅頌',
+        placeholder: '輸入繁體字、擬音、拼音或諧聲域，可用空格分隔',
+        short: '繁體字、擬音、拼音等',
         tip: '填入默認模式示例“風雅頌”並查詢',
     },
     exact: {
         label: '精確',
         text: 'JANG',
-        placeholder: '示例：JANG（精確匹配單一繁體字頭、擬音、拼音、聲首或諧聲域）',
-        short: '示例：JANG（精確匹配）',
+        placeholder: '精確匹配單個字頭、擬音、拼音、聲首或諧聲域',
+        short: '單個字頭、讀音等',
         tip: '填入精確模式示例“JANG”並查詢',
     },
     regex: {
         label: '正則',
         text: '^C\\.r',
-        placeholder: '示例：^C\\.r（正則匹配繁體字頭、擬音、拼音或諧聲域）',
-        short: '示例：^C\\.r（正則）',
+        placeholder: '如 ^C\\.r（正則匹配繁體字頭、擬音、拼音或諧聲域）',
+        short: '如 ^C\\.r（正則）',
         tip: '填入正則模式示例“^C\\.r”（特殊來母）並查詢',
     },
     meaning: {
         label: '釋義',
         text: '楚簡',
-        placeholder: '示例：楚簡 或 楚簡 通假（從釋義與注釋反查，空格分隔）',
-        short: '示例：楚簡 通假（空格分隔）',
+        placeholder: '搜尋釋義與注釋，用空格分隔多個關鍵詞',
+        short: '關鍵詞用空格分隔',
         tip: '填入釋義反查示例“楚簡”並查詢',
     },
     batch: {
         label: '批量',
         text: CANGJIE_CH1,
-        placeholder: `示例（《蒼頡篇》第一章）：\n${CANGJIE_CH1}`,
+        placeholder: '貼上繁體原文，可保留標點與換行',
         tip: '填入《蒼頡篇》第一章示例並批量標音',
     },
 };
@@ -68,15 +67,18 @@ const EXPORT_FONT_WAIT_MS = 4000;
 const EXPORT_FONT_STAGE_TIMEOUT = 20000;
 const EXPORT_SLICE_TIMEOUT = 8000;
 const EXPORT_SLICE_CONCURRENCY = 6;
-const EXPORT_EXCLUDED_CLASSES = ['copy-btn', 'export-btn', 'batch-passage-hint', 'box-resize-grip', 'box-resize-edge'];
+const EXPORT_EXCLUDED_CLASSES = ['copy-btn', 'export-btn', 'box-resize-grip', 'box-resize-edge'];
+const REGEX_IPA_SYMBOLS = ['ə', 'ŋ', 'ʔ', 'ʰ', 'ˤ', 'r̥', 'm̥', 'n̥', 'l̥', 'ŋ̊', 'j̊', 'ẘ'];
 
 const NARROW_MQ = window.matchMedia?.('(max-width: 640px)') || null;
 const BASE_DOC_TITLE = document.title;
+const motionBehavior = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 const RESULT_INDEX_MIN = 6;
 
 const DEFAULT_PAGE_SIZE = 50;
 const PAGE_SIZE_OPTIONS = [20, 50, 100, 200];
 const PAGE_SIZE_STORAGE_KEY = 'pboc-page-size';
+const RESULT_LAYOUT_STORAGE_KEY = 'pboc-result-layout';
 const HISTORY_STORAGE_KEY = 'pboc-search-history';
 const THEME_STORAGE_KEY = 'pboc-theme';
 const HISTORY_MAX = 20;
@@ -101,14 +103,9 @@ const INITIAL_GROUP_DEFS = [
     { key: 'velar',      label: 'K',  initials: ['k', 'kʰ', 'g', 'ŋ', 'ŋ̊', 'h', 'ʔ'] },
     { key: 'labiovelar', label: 'W', initials: ['kw', 'kʰw', 'gw', 'ŋw', 'w', 'ẘ', 'ʔw'] },
 ];
-const INITIAL_TO_GROUP = new Map();
-const CANONICAL_INITIALS = [];
-INITIAL_GROUP_DEFS.forEach(g => {
-    g.initials.forEach(init => {
-        INITIAL_TO_GROUP.set(init, g.key);
-        CANONICAL_INITIALS.push(init);
-    });
-});
+const INITIAL_TO_GROUP = new Map(INITIAL_GROUP_DEFS.flatMap(g =>
+    g.initials.map(init => [init, g.key])
+));
 
 const RHYME_KEYS = [
     'a', 'aŋ_ak', 'aj_as', 'ar', 'an_at', 'am_ap', 'aw_awk',
@@ -160,6 +157,11 @@ const FILTER_GROUPS = [
         })),
     },
     {
+        dim: 'init',
+        label: '細分聲母',
+        options: Array.from(INITIAL_TO_GROUP, ([value, group]) => ({ value, label: `${value}-`, group })),
+    },
+    {
         dim: 'med',
         label: '介音',
         options: MEDIAL_DEFS.map(m => ({ value: m.key, label: m.label })),
@@ -194,8 +196,11 @@ const FILTER_GROUPS = [
         ],
     },
 ];
+const FILTER_LABELS = new Map(FILTER_GROUPS.map(g => [
+    g.dim, new Map(g.options.map(o => [o.value, o.label])),
+]));
 const PH_SCALAR_FILTERS = [
-    ['ig', 'initialGroup'], ['med', 'medKey'], ['vow', 'vowel'], ['coda', 'coda'], ['tone', 'tone'],
+    ['ig', 'initialGroup'], ['init', 'initial'], ['med', 'medKey'], ['vow', 'vowel'], ['coda', 'coda'], ['tone', 'tone'],
 ];
 
 const VERSE_PARTICLES = new Set(['兮', '止', '之', '矣', '也', '焉', '哉', '乎', '思', '忌', '只', '些', '夫', '與', '歟', '邪', '耶', '耳', '爾', '云']);
@@ -240,17 +245,12 @@ const parsedSheetFontRules = new WeakMap();
 
 let activePageView = 'dict';
 let filterPanelOpen = false;
-const activeFilters = {
-    ig: new Set(), med: new Set(), vow: new Set(), coda: new Set(), tone: new Set(), att: new Set(),
-};
+let filterShowAllInitials = false;
+const activeFilters = Object.fromEntries(FILTER_GROUPS.map(({ dim }) => [dim, new Set()]));
+const SYL_GROUPS_PER_FRAME = 2;
 let syllableGridCache = null;
 let syllableGridPaintPending = false;
-let syllableGridGen = 0;
-let syllableViewClock = 0;
-const SYLLABLE_HTML_CACHE_MAX = 6;
-const SYLLABLE_VIEW_CACHE_MAX = 1;
-
-const SYLLABLE_VIEW_CACHEABLE = Boolean(window.CSS?.supports?.('content-visibility', 'hidden'));
+let savedSyllableScroll = null;
 let syllableSearchTimer = null;
 let syllableSearchComposing = false;
 const syllableTableState = {
@@ -263,12 +263,14 @@ const syllableTableState = {
 };
 
 let currentResults = [];
+let currentMissingChars = [];
 let cachedSortedSource = null;
 let cachedSortedKey = null;
 let cachedSortedList = null;
 let currentQuery = '';
 let currentMode = 'default';
 let currentSort = 'default';
+let resultLayout = readStorage(RESULT_LAYOUT_STORAGE_KEY) === 'compact' ? 'compact' : 'full';
 let currentPage = 1;
 let pageSize = normalizePageSize(readStorage(PAGE_SIZE_STORAGE_KEY));
 
@@ -319,9 +321,12 @@ function applyTheme(theme, persist = false) {
     });
     $('themeIconMoon')?.toggleAttribute('hidden', isDark);
     $('themeIconSun')?.toggleAttribute('hidden', !isDark);
-    const themeAction = isDark ? '切換淺色' : '切換深色';
-    if ($('themeLabel')) $('themeLabel').textContent = themeAction;
-    $('themeToggle')?.setAttribute('aria-label', `目前為${isDark ? '深色' : '淺色'}主題，點擊${themeAction}`);
+    const themeAction = isDark ? '切換為淺色主題' : '切換為深色主題';
+    const toggleBtn = $('themeToggle');
+    if (toggleBtn) {
+        toggleBtn.title = themeAction;
+        toggleBtn.setAttribute('aria-label', `目前為${isDark ? '深色' : '淺色'}主題，點擊${themeAction}`);
+    }
     document.querySelectorAll('meta[name="theme-color"]').forEach(meta => {
         meta.setAttribute('content', isDark ? '#1c1a17' : '#f7f3ee');
     });
@@ -336,10 +341,13 @@ function formatReleaseShort(release) {
     if (!release?.version) return '未知';
     const ts = Date.parse(release.updatedAt);
     if (!Number.isFinite(ts)) return release.version;
-    const time = new Intl.DateTimeFormat(undefined, {
-        month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
-    }).format(new Date(ts));
-    return `${release.version} - ${time}`;
+    const date = new Date(ts);
+    const hm = new Intl.DateTimeFormat(undefined, {
+        hour: '2-digit', minute: '2-digit', hour12: false,
+    }).format(date);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(release.version)) return `${release.version} ${hm}`;
+    const md = new Intl.DateTimeFormat(undefined, { month: 'numeric', day: 'numeric' }).format(date);
+    return `${release.version} (${md} ${hm})`;
 }
 
 function syncUpdateButton() {
@@ -465,11 +473,9 @@ function parsePhonology(y) {
 
     let tone = '平';
     let coda = tail || 'open';
-    if (tail.endsWith('ʔ')) {
-        tone = '上';
-        coda = tail.slice(0, -1) || 'open';
-    } else if (tail.endsWith('h')) {
-        tone = '去';
+    const toneMark = tail.slice(-1);
+    if (toneMark === 'ʔ' || toneMark === 'h') {
+        tone = toneMark === 'ʔ' ? '上' : '去';
         coda = tail.slice(0, -1) || 'open';
     } else if (ENTERING_TAILS.has(tail)) {
         tone = '入';
@@ -520,13 +526,15 @@ function unpackBaseData(raw) {
         }
         return meta;
     };
-    const makeItem = (z, meta) => {
+    const makeItem = (z, meta, overrides) => {
+        const p = overrides?.p || meta.p;
+        const a = overrides?.a || meta.a;
         const item = { z };
         if (meta.y) item.y = meta.y;
-        if (meta.p) item.p = meta.p;
-        if (meta.a) item.a = meta.a;
+        if (p) item.p = p;
+        if (a) item.a = a;
         item._ph = meta.ph;
-        item._lcYP = meta.lcYP;
+        item._lcYP = p === meta.p ? meta.lcYP : `${meta.y}\0${p}`.toLowerCase();
         return item;
     };
 
@@ -538,14 +546,11 @@ function unpackBaseData(raw) {
             }
             const [rawY, chars] = entry;
             const meta = getMeta(rawY);
-            if (typeof chars === 'string') {
-                for (const z of chars) out.push(makeItem(z, meta));
-            } else if (Array.isArray(chars)) {
-                for (const z of chars) {
-                    if (typeof z === 'string' && z) out.push(makeItem(z, meta));
-                }
-            } else {
+            if (typeof chars !== 'string' && !Array.isArray(chars)) {
                 throw makeMismatchError('基礎字庫字頭格式無效');
+            }
+            for (const z of chars) {
+                if (typeof z === 'string' && z) out.push(makeItem(z, meta));
             }
         }
         return out;
@@ -553,16 +558,7 @@ function unpackBaseData(raw) {
 
     return raw.map(r => {
         if (!r || typeof r !== 'object') return r;
-        const meta = getMeta(r.y);
-        const item = { z: r.z };
-        if (meta.y) item.y = meta.y;
-        const p = r.p || meta.p;
-        const a = r.a || meta.a;
-        if (p) item.p = p;
-        if (a) item.a = a;
-        item._ph = meta.ph;
-        item._lcYP = r.p && r.p !== meta.p ? `${meta.y}\0${r.p}`.toLowerCase() : meta.lcYP;
-        return item;
+        return makeItem(r.z, getMeta(r.y), r);
     });
 }
 
@@ -913,15 +909,16 @@ function createDictionarySource(release) {
     };
 }
 
-function fetchVersioned(url, source) {
+function fetchVersioned(url, source, { bypassCache = false } = {}) {
     const requestUrl = new URL(url, document.baseURI);
     const ts = Date.parse(source.updatedAt);
     requestUrl.searchParams.set('v', Number.isFinite(ts) ? `${source.version}-${ts}` : source.version);
-    return fetchWithTimeout(requestUrl.href, {}, DICT_STALL_TIMEOUT);
+    if (bypassCache) requestUrl.searchParams.set('_t', String(Date.now()));
+    return fetchWithTimeout(requestUrl.href, bypassCache ? { cache: 'no-store' } : {}, DICT_STALL_TIMEOUT);
 }
 
-async function getDictionarySource() {
-    return (await readCachedDictionarySource()) || createDictionarySource(await fetchDictionaryVersion());
+async function getDictionarySource({ bypassCache = false } = {}) {
+    return (await readCachedDictionarySource()) || createDictionarySource(await fetchDictionaryVersion({ bypassCache }));
 }
 
 async function getGzResponse(url, source) {
@@ -934,7 +931,7 @@ async function getGzResponse(url, source) {
         return diskCached;
     }
     if (source.localOnly) throw makeMismatchError(`本地字庫缺少 ${url}`);
-    const response = await fetchVersioned(url, source);
+    const response = await fetchVersioned(url, source, { bypassCache: Boolean(source.bypassNetworkCache) });
     if (!response.ok) throw new Error(`請求${url}失敗：${response.status}`);
     source.responses?.set(url, response.clone());
     source.cachedUrls?.delete(url);
@@ -1242,7 +1239,7 @@ async function pullShellUpdate(onProgress = () => {}) {
     if (IS_LOCALHOST || !('serviceWorker' in navigator)) {
         return fetchShellFallback(
             '正在重新請求頁面資源…',
-            IS_LOCALHOST ? '本機模式未啟用離線緩存，已重新拉取頁面資源' : '瀏覽器未啟用離線緩存，已重新拉取頁面資源'
+            '已重新拉取頁面資源'
         );
     }
 
@@ -1355,8 +1352,8 @@ async function checkForUpdates() {
     const tryRun = fn => fn().then(res => ({ res }), err => ({ err }));
 
     try {
-        const { res: shellRes, err: shellErr } = await tryRun(() => pullShellUpdate(msg => progress(`頁面：${msg}`)));
-        const { res: dictRes, err: dictErr } = await tryRun(() => pullDictionaryUpdate(msg => progress(`字庫：${msg}`)));
+        const { res: shellRes, err: shellErr } = await tryRun(() => pullShellUpdate(msg => progress(msg)));
+        const { res: dictRes, err: dictErr } = await tryRun(() => pullDictionaryUpdate(msg => progress(msg)));
 
         const hasUpdated = Boolean(shellRes?.updated || dictRes?.updated);
         const hasError = Boolean(shellErr || dictErr);
@@ -1368,13 +1365,13 @@ async function checkForUpdates() {
         } else if (dictErr) {
             msg = `${shellRes.message}；字庫拉取失敗（${formatUpdateError(dictErr)}）`;
         } else if (shellRes.updated && dictRes.updated) {
-            msg = '頁面與字庫均已更新，請重新載入以套用';
-        } else if (shellRes.updated || dictRes.updated || shellRes.fallbackReload) {
-            msg = `${shellRes.message}；${dictRes.message}`;
+            msg = '頁面與字庫均已更新，重新載入即可使用';
+        } else if (shellRes.updated || dictRes.updated) {
+            msg = shellRes.updated ? shellRes.message : dictRes.message;
         } else {
-            msg = `頁面與字庫均爲最新（字庫 ${formatReleaseShort(currentDictionarySource)}）`;
+            msg = `已是最新版本（字庫 ${formatReleaseShort(currentDictionarySource)}）`;
         }
-        showFloatingNotice(msg, { isError: hasError && !hasUpdated, duration: hasError ? 4500 : 3200 });
+        showFloatingNotice(msg, { isError: hasError && !hasUpdated, duration: hasError ? 4500 : 2800 });
     } finally {
         manualUpdateBusy = false;
         syncUpdateButton();
@@ -1405,6 +1402,7 @@ function fallbackCopyText(text) {
 const ICON_COPY = '<svg class="icon-inline copy-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 5.5V3.7a1.2 1.2 0 0 0-1.2-1.2H3.7A1.2 1.2 0 0 0 2.5 3.7v5.6a1.2 1.2 0 0 0 1.2 1.2h1.8"/></svg>';
 const ICON_COPY_OK = '<svg class="icon-inline copy-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1L12.8 4.9"/></svg>';
 const ICON_CLOSE = '<svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+const EXPORT_BUTTON_CONTENT = '<svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/><path d="M8 2.5v7.5M5 7l3 3 3-3"/></svg><span class="btn-label">導出</span>';
 const ICON_BACK = '<svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8H3.5M7.5 4L3.5 8l4 4"/></svg>';
 const ICON_COPY_FAIL = '<svg class="icon-inline copy-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
 
@@ -1503,25 +1501,6 @@ function swapExportButtons(card, keepBtn = null) {
     return () => swapped.forEach(([btn, span]) => { if (span.isConnected) span.replaceWith(btn); });
 }
 
-function collectExportCodePoints(root) {
-    const cps = new Set();
-    const walk = node => {
-        if (!node) return;
-        if (node.nodeType === Node.TEXT_NODE) {
-            const text = node.nodeValue || '';
-            for (const ch of text) {
-                const cp = ch.codePointAt(0);
-                if (cp > 0x20) cps.add(cp);
-            }
-            return;
-        }
-        if (node.nodeType !== Node.ELEMENT_NODE || !isExportIncludedNode(node)) return;
-        for (let child = node.firstChild; child; child = child.nextSibling) walk(child);
-    };
-    walk(root);
-    return Uint32Array.from(cps).sort();
-}
-
 function parseUnicodeRangeList(rangeStr) {
     if (!rangeStr || !rangeStr.trim()) return [[0, 0x10ffff]];
     const ranges = [];
@@ -1596,7 +1575,6 @@ function parseFontFaceRulesFromSheet(sheet) {
             family: rule.style.fontFamily,
             weight: rule.style.getPropertyValue('font-weight') || 'normal',
             fontStyle: rule.style.getPropertyValue('font-style') || 'normal',
-            stretch: rule.style.getPropertyValue('font-stretch') || 'normal',
             unicodeRange: rule.style.getPropertyValue('unicode-range') || 'U+0-10FFFF',
             rawUrl: chosenRaw,
             resolvedUrl,
@@ -1983,7 +1961,7 @@ async function exportCard(card, triggerBtn = null) {
     const prevScrollTop = scrollBody ? scrollBody.scrollTop : 0;
     btn.classList.add('is-busy');
     btn.title = '點擊取消導出';
-    labelEl.textContent = '準備中 (取消)';
+    labelEl.textContent = '準備…';
 
     let finalLabel = '導出失敗';
     let restoreExportButtons = null;
@@ -2001,7 +1979,7 @@ async function exportCard(card, triggerBtn = null) {
         }
         if (signal.aborted) throw createAbortError(signal.reason);
 
-        labelEl.textContent = '導出中 (取消)';
+        labelEl.textContent = '取消';
         restoreExportButtons = swapExportButtons(card, btn);
         const exportFonts = await buildSubsetFontEmbedCSS(card, signal);
         const fontEmbedCSS = exportFonts.css;
@@ -2137,7 +2115,7 @@ function syncBatchCharCount() {
     const len = Array.from($('batchInput')?.value || '').length;
     countEl.textContent = `${len} / ${BATCH_MAX_LENGTH} 字`;
     countEl.classList.toggle('is-over-limit', len > BATCH_MAX_LENGTH);
-    if (notice && len > BATCH_MAX_LENGTH) {
+    if (notice && len > BATCH_MAX_LENGTH && !(_batchState?.rows.length && _batchState.text === $('batchInput').value.trim())) {
         notice.textContent = `超出字數限制，超出部分不會標音或導出`;
         notice.hidden = false;
     }
@@ -2148,7 +2126,7 @@ function syncClearButton() {
     const clearBtn = $('clearSearchBtn');
     if (clearBtn) {
         clearBtn.hidden = !hasText;
-        clearBtn.title = getSelectedMode() === 'batch' ? '清空輸入（可用Ctrl+Z恢復）' : '清空輸入(Esc)';
+        clearBtn.title = getSelectedMode() === 'batch' ? '清空輸入（可用 Ctrl+Z 恢復）' : '清空輸入（Esc）';
     }
     const sampleBtn = $('fillSampleBtn');
     const sampleWrap = $('fillSampleWrap');
@@ -2164,7 +2142,12 @@ function syncClearButton() {
         }
     }
     const searchBtn = $('searchBtn');
-    if (searchBtn) searchBtn.title = getSelectedMode() === 'batch' ? '查詢（Ctrl+Enter）' : '查詢（Enter）';
+    if (searchBtn) {
+        const isBatch = getSelectedMode() === 'batch';
+        searchBtn.title = isBatch ? '標音（Ctrl+Enter）' : '查詢（Enter）';
+        // 加載中／重試等狀態文字由 initDictionary 管理，只在可查詢時切換動詞。
+        if (searchBtn.dataset.action === 'search') searchBtn.textContent = isBatch ? '標音' : '查詢';
+    }
     syncBatchCharCount();
 }
 
@@ -2175,12 +2158,19 @@ function applyModeSample(mode = getSelectedMode()) {
     setSearchInputValue(def.text);
     isSampleQuery = true;
     searchDict(true);
+    revealSearchStart();
 }
 
-let searchInFlight = false;
+// 從長列表的吸頂搜尋欄換模式或查詢時，回到新內容開頭，保持搜尋欄原位。
+function revealSearchStart() {
+    if (window.scrollY <= 0) return;
+    const header = document.querySelector('.page-header');
+    const anchor = header && header.offsetHeight > 0 ? header : document.querySelector('.top-bar');
+    const bottom = anchor?.getBoundingClientRect().bottom ?? 0;
+    if (bottom < 0) window.scrollBy(0, bottom);
+}
 
 function triggerUserSearch() {
-    if (searchInFlight) return;
     if (!dictionaryReady) {
         if (getSearchInputValue().trim() || hasActiveFilters()) {
             pendingUserSearch = true;
@@ -2191,12 +2181,8 @@ function triggerUserSearch() {
     }
     if (extraLoadFailed && !extraLoaded) extraLoadFailed = false;
     pendingUserSearch = false;
-    searchInFlight = true;
-    try {
-        searchDict(true, { recordHistory: true });
-    } finally {
-        searchInFlight = false;
-    }
+    searchDict(true, { recordHistory: true, userTriggered: true });
+    if (currentMode !== 'batch') revealSearchStart();
 }
 
 const getActiveFilterCount = () => Object.values(activeFilters).reduce((n, s) => n + s.size, 0);
@@ -2204,9 +2190,10 @@ const hasActiveFilters = () => getActiveFilterCount() > 0;
 
 function clearAllFilters(rerender = true, closePanel = false) {
     for (const set of Object.values(activeFilters)) set.clear();
+    filterShowAllInitials = false;
     if (closePanel) filterPanelOpen = false;
-    renderPhonologyFilterPanel();
-    if (rerender) searchDict(false);
+    if (rerender) searchDict(true, { animate: false, replaceUrl: true });
+    else renderPhonologyFilterPanel();
 }
 
 function itemMatchesPhonologyFilters(item) {
@@ -2223,6 +2210,38 @@ function itemMatchesPhonologyFilters(item) {
         if (activeFilters[dim].size && !activeFilters[dim].has(ph[prop])) return false;
     }
     return true;
+}
+
+function renderActiveFilterSummary(hideFilter, count) {
+    const bar = $('activeFilterSummary');
+    if (!bar) return;
+    if (hideFilter || filterPanelOpen || count === 0) {
+        bar.hidden = true;
+        bar.replaceChildren();
+        return;
+    }
+    const chips = [];
+    for (const group of FILTER_GROUPS) {
+        const set = activeFilters[group.dim];
+        if (!set?.size) continue;
+        const labels = FILTER_LABELS.get(group.dim);
+        for (const val of set) {
+            const label = labels.get(val) || val;
+            chips.push(`<button type="button" class="active-filter-chip" data-remove-filter-dim="${escapeHtml(group.dim)}" data-remove-filter-val="${escapeHtml(val)}" title="移除篩選：${escapeHtml(group.label)} ${escapeHtml(label)}"><span>${escapeHtml(group.label)}：${escapeHtml(label)}</span>${ICON_CLOSE}</button>`);
+        }
+    }
+    if (count > 1) chips.push('<button type="button" class="active-filter-clear" data-clear-all-filters="true">清除全部</button>');
+    bar.innerHTML = chips.join('');
+    bar.hidden = false;
+}
+
+function pruneConflictingInitials() {
+    if (!activeFilters.ig.size) return;
+    for (const init of Array.from(activeFilters.init)) {
+        if (!activeFilters.ig.has(INITIAL_TO_GROUP.get(init))) {
+            activeFilters.init.delete(init);
+        }
+    }
 }
 
 function renderPhonologyFilterPanel() {
@@ -2242,58 +2261,107 @@ function renderPhonologyFilterPanel() {
         badge.textContent = String(count);
         badge.hidden = count === 0;
     }
+    renderActiveFilterSummary(hideFilter, count);
 
     panel.hidden = hideFilter || !filterPanelOpen;
-    if (hideFilter || !filterPanelOpen) return;
+    if (panel.hidden) return;
 
-    if (!panel.firstElementChild) {
-        const rowsHtml = FILTER_GROUPS.map(group => `
+    const showInitRow = filterShowAllInitials || activeFilters.ig.size > 0 || activeFilters.init.size > 0;
+    const rowsHtml = FILTER_GROUPS.map(({ dim, label, options }) => {
+        let visibleOpts = options;
+        let extraToggle = '';
+        if (dim === 'init') {
+            if (!showInitRow) return '';
+            if (activeFilters.ig.size) {
+                visibleOpts = options.filter(o => activeFilters.ig.has(o.group));
+            } else if (!activeFilters.init.size) {
+                extraToggle = '<button type="button" class="filter-pill" data-filter-action="toggle-all-inits" title="收起細分聲母">收起 ▴</button>';
+            }
+        } else if (dim === 'ig' && !showInitRow) {
+            extraToggle = '<button type="button" class="filter-pill" data-filter-action="toggle-all-inits" title="按單個聲母（如 sl-、ml-、C.r-）精確篩選">細分聲母 ▾</button>';
+        }
+        const pills = visibleOpts.map(opt => {
+            const active = activeFilters[dim].has(opt.value);
+            const sub = opt.sub ? `<span class="filter-pill-sub">${escapeHtml(opt.sub)}</span>` : '';
+            return `<button type="button" class="filter-pill${opt.sub ? ' has-sub' : ''}${active ? ' is-active' : ''}" aria-pressed="${active}" data-filter-dim="${escapeHtml(dim)}" data-filter-val="${escapeHtml(opt.value)}"><span class="filter-pill-main">${escapeHtml(opt.label)}</span>${sub}</button>`;
+        }).join('');
+        return `
             <div class="filter-group-row">
-                <span class="filter-group-label">${escapeHtml(group.label)}</span>
-                <div class="filter-pills-wrap">${group.options.map(opt =>
-                    `<button type="button" class="filter-pill${opt.sub ? ' has-sub' : ''}" data-filter-dim="${escapeHtml(group.dim)}" data-filter-val="${escapeHtml(opt.value)}"><span class="filter-pill-main">${escapeHtml(opt.label)}</span>${opt.sub ? `<span class="filter-pill-sub">${escapeHtml(opt.sub)}</span>` : ''}</button>`
-                ).join('')}</div>
-            </div>`).join('');
+                <span class="filter-group-label">${escapeHtml(label)}</span>
+                <div class="filter-pills-wrap">${pills}${extraToggle}</div>
+            </div>`;
+    }).join('');
 
-        panel.innerHTML = `
-            <div class="panel-header">
-                <div class="filter-panel-title-wrap">
-                    <span class="filter-panel-title">音韻條件組合篩選</span>
-                    <span class="filter-panel-hint">同維度內為“或”，跨維度為“且”；可不輸入關鍵字直接篩選全字庫</span>
-                </div>
-                <div class="filter-panel-actions">
-                    <button type="button" class="btn-outline is-danger" data-filter-action="reset" hidden></button>
-                    <button type="button" class="btn-outline" data-filter-action="close">收起 ▴</button>
-                </div>
+    panel.innerHTML = `
+        <div class="panel-header">
+            <div class="filter-panel-title-wrap">
+                <span class="filter-panel-title">音韻篩選</span>
+                <span class="filter-panel-hint">組內任一，跨組同時符合</span>
             </div>
-            <div class="filter-groups-body">${rowsHtml}</div>`;
-    }
+            <div class="filter-panel-actions">
+                <button type="button" class="btn-outline is-danger" data-filter-action="reset"${count === 0 ? ' hidden' : ''}>清除全部</button>
+                <button type="button" class="btn-outline" data-filter-action="close">收起</button>
+            </div>
+        </div>
+        <div class="filter-groups-body">${rowsHtml}</div>`;
+}
 
-    panel.querySelectorAll('.filter-pill[data-filter-dim]').forEach(pill => {
-        pill.classList.toggle('is-active', Boolean(activeFilters[pill.dataset.filterDim]?.has(pill.dataset.filterVal)));
-    });
-    const resetBtn = panel.querySelector('[data-filter-action="reset"]');
-    if (resetBtn) {
-        resetBtn.hidden = count === 0;
-        resetBtn.textContent = `重置全部 (${count})`;
-    }
+function renderIpaQuickBar() {
+    const bar = $('ipaQuickBar');
+    if (!bar) return;
+    const show = activePageView !== 'syllable' && getSelectedMode() === 'regex';
+    bar.hidden = !show;
+    if (!show || bar.childElementCount) return;
+    bar.innerHTML = `<span class="ipa-quick-label">擬音符號</span>${REGEX_IPA_SYMBOLS.map(sym =>
+        `<button type="button" class="ipa-quick-btn" data-insert-ipa="${escapeHtml(sym)}" title="插入 ${escapeHtml(sym)}">${escapeHtml(sym)}</button>`
+    ).join('')}`;
 }
 
 function toggleFilterPanel(forceState) {
     filterPanelOpen = typeof forceState === 'boolean' ? forceState : !filterPanelOpen;
     renderPhonologyFilterPanel();
+    if (filterPanelOpen) {
+        const panel = $('phonologyFilterPanel');
+        const search = document.querySelector('.search-container');
+        if (panel.getBoundingClientRect().top < search.getBoundingClientRect().bottom) {
+            scrollBelowSearch(panel, 'auto');
+        }
+    } else {
+        $('filterToggleBtn')?.focus({ preventScroll: true });
+    }
+}
+
+function setPressed(el, active) {
+    if (!el) return;
+    el.classList.toggle('is-active', active);
+    el.setAttribute('aria-pressed', String(active));
+}
+
+function syncOptionButtons(container, attr, current) {
+    container.querySelectorAll(`[data-${attr}]`).forEach(btn => {
+        setPressed(btn, btn.getAttribute(`data-${attr}`) === current);
+    });
 }
 
 function syncNavButtons() {
     const isSyllable = activePageView === 'syllable';
     const isWelcome = !isSyllable && !currentQuery && !_batchState && (!hasActiveFilters() || getSelectedMode() === 'batch');
     document.body.classList.toggle('is-syllable-view', isSyllable);
-    for (const [id, active] of [['welcomeBtn', isWelcome], ['syllableTableBtn', isSyllable]]) {
-        const el = $(id);
-        if (!el) continue;
-        el.classList.toggle('is-active', active);
-        el.setAttribute('aria-pressed', String(active));
+    document.body.classList.toggle('is-compact-header', !isWelcome);
+    const sylView = $('syllableView');
+    if (sylView) {
+        if (!isSyllable && !sylView.classList.contains('is-cached')) {
+            const wrap = activeSyllableView()?.querySelector('.syllable-grid-wrap');
+            if (wrap) savedSyllableScroll = { left: wrap.scrollLeft, top: wrap.scrollTop };
+        }
+        sylView.classList.toggle('is-cached', !isSyllable);
+        sylView.setAttribute('aria-hidden', String(!isSyllable));
+        if ('inert' in sylView) sylView.inert = !isSyllable;
     }
+    const resultsEl = $('results');
+    if (resultsEl) resultsEl.setAttribute('aria-hidden', String(isSyllable));
+    setPressed($('welcomeBtn'), isWelcome);
+    setPressed($('syllableTableBtn'), isSyllable);
     renderPhonologyFilterPanel();
     syncDocumentTitle();
 }
@@ -2315,7 +2383,10 @@ function resetPendingSearch() {
 
 function showWelcomeState({ updateUrl = true, replaceUrl = false } = {}) {
     currentQuery = '';
+    currentSort = 'default';
+    currentPage = 1;
     currentResults = [];
+    currentMissingChars = [];
     _batchState = null;
     batchActiveRhymeKey = null;
     clearRegexError();
@@ -2330,7 +2401,7 @@ function clearStaleSearchResults() {
     if (!hadOutput) return;
     if (!currentQuery && !_batchState && hasActiveFilters() && getSelectedMode() !== 'batch') return;
     resetPendingSearch();
-    showWelcomeState({ updateUrl: false });
+    showWelcomeState();
 }
 
 function resetToWelcome(focusInput = false) {
@@ -2352,6 +2423,7 @@ function clearSearchInputOnly(focusInput = true) {
     } else {
         resetToWelcome(focusInput);
     }
+    revealSearchStart();
 }
 
 let savedDictScrollY = 0;
@@ -2359,8 +2431,7 @@ let savedDictScrollY = 0;
 function openSyllableTableView(updateUrl = true) {
     if (activePageView === 'dict') savedDictScrollY = window.scrollY;
     activePageView = 'syllable';
-    const historySection = $('searchHistory');
-    if (historySection) { historySection.replaceChildren(); historySection.hidden = true; }
+    renderSearchHistory([]);
     clearRegexError();
     syncNavButtons();
     renderSyllableTable();
@@ -2370,13 +2441,11 @@ function openSyllableTableView(updateUrl = true) {
 
 function returnToDictionaryView() {
     activePageView = 'dict';
-    if (currentQuery || hasActiveFilters()) {
-        searchDict(true, { keepPage: true, animate: false });
-        if (savedDictScrollY > 0) window.scrollTo(0, savedDictScrollY);
-    } else {
-        showWelcomeState();
-        getActiveInput()?.focus();
-    }
+    const hasSearch = currentQuery || hasActiveFilters();
+    if (hasSearch) searchDict(true, { keepPage: true, animate: false });
+    else showWelcomeState();
+    if (savedDictScrollY > 0) window.scrollTo(0, savedDictScrollY);
+    else if (!hasSearch && !NARROW_MQ?.matches) getActiveInput()?.focus();
 }
 
 function setSearchMode(mode) {
@@ -2393,8 +2462,12 @@ function applySearch(query, mode, scrollTop = false, { clearFilters = false } = 
     if (clearFilters) clearAllFilters(false, true);
     setSearchMode(mode);
     setSearchInputValue(query);
+    if (!dictionaryReady) {
+        triggerUserSearch();
+        return;
+    }
     searchDict(true, { recordHistory: true });
-    if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (scrollTop) window.scrollTo({ top: 0, behavior: motionBehavior() });
 }
 
 function syncSearchModeUI() {
@@ -2417,6 +2490,7 @@ function syncSearchModeUI() {
         if (batchInput) batchInput.placeholder = MODE_DEFAULTS.batch.placeholder;
     }
     renderPhonologyFilterPanel();
+    renderIpaQuickBar();
     syncClearButton();
 }
 
@@ -2425,30 +2499,145 @@ function updateSyllableState(patch) {
     renderSyllableTable();
 }
 
-function selectSyllableCell(key, { scrollInspector = false } = {}) {
-    const nextKey = syllableTableState.activeCellKey === key ? null : key;
+function clearSyllableSearch({ focus = false, resetFilters = false } = {}) {
+    clearTimeout(syllableSearchTimer);
+    syllableSearchTimer = null;
+    const input = $('syllableSearchInput');
+    if (input) {
+        input.value = '';
+        if (focus) input.focus();
+    }
+    const patch = { search: '' };
+    if (resetFilters) Object.assign(patch, { vGroup: 'all', medial: 'all', activeCellKey: null });
+    updateSyllableState(patch);
+}
+
+function syncSyllableGridPad() {
+    const container = $('syllableView')?.querySelector('.syllable-table-container');
+    const wrap = activeSyllableView()?.querySelector('.syllable-grid-wrap');
+    if (!wrap) return;
+    if (!container?.classList.contains('has-inspector')) {
+        wrap.classList.remove('has-inspector-pad');
+        return;
+    }
+    const table = wrap.querySelector('.syllable-grid-table');
+    const maxH = parseFloat(getComputedStyle(wrap).maxHeight);
+    wrap.classList.toggle('has-inspector-pad', Boolean(table && Number.isFinite(maxH) && table.offsetHeight > maxH - 2));
+}
+
+function syncInspectorPadding(slot) {
+    const container = slot?.parentElement;
+    if (!container) return;
+    const panel = slot.hidden ? null : slot.querySelector('.inspector-panel');
+    container.classList.toggle('has-inspector', Boolean(panel));
+    if (panel) {
+        container.style.setProperty('--inspector-pad', `${Math.ceil(panel.getBoundingClientRect().height) + 24}px`);
+    } else {
+        container.style.removeProperty('--inspector-pad');
+    }
+    if (slot.id === 'syllableInspectorSlot') syncSyllableGridPad();
+}
+
+function updateInspectorSlot(slot, html, noAnim = false) {
+    if (!slot) return;
+    slot.hidden = !html;
+    slot.innerHTML = html;
+    if (noAnim) slot.firstElementChild?.classList.add('no-anim');
+    syncInspectorPadding(slot);
+}
+
+function ensureSyllableCellVisible(key) {
+    if (!key) return;
+    const view = activeSyllableView();
+    const wrap = view?.querySelector('.syllable-grid-wrap');
+    const cellEl = view?.querySelector(`.syl-cell[data-syl-cell="${CSS.escape(key)}"]`);
+    const drawerPanel = $('syllableInspectorSlot')?.querySelector('.inspector-panel');
+    if (!wrap || !cellEl) return;
+    const cellRect = cellEl.getBoundingClientRect();
+    const wrapRect = wrap.getBoundingClientRect();
+    const headH = wrap.querySelector('thead')?.offsetHeight || 56;
+    const leftW = getSyllableStickyLeft(wrap);
+    const visTop = wrapRect.top + headH + 8;
+    const drawerTop = drawerPanel ? getInspectorRestingTop(drawerPanel) - 16 : wrapRect.bottom;
+    const visBottom = Math.min(wrapRect.bottom, drawerTop);
+
+    if (cellRect.top < visTop) {
+        wrap.scrollBy({ top: cellRect.top - visTop - 4, behavior: motionBehavior() });
+    } else if (cellRect.bottom > visBottom) {
+        const delta = cellRect.bottom - visBottom + 12;
+        const availWrap = Math.max(0, wrap.scrollHeight - wrap.clientHeight - wrap.scrollTop);
+        const wrapDelta = Math.min(delta, availWrap);
+        if (wrapDelta > 0) wrap.scrollBy({ top: wrapDelta, behavior: motionBehavior() });
+        const remain = delta - wrapDelta;
+        if (remain > 0) window.scrollBy({ top: remain, behavior: motionBehavior() });
+    }
+    if (cellRect.left < wrapRect.left + leftW + 4) {
+        wrap.scrollBy({ left: cellRect.left - (wrapRect.left + leftW + 12), behavior: motionBehavior() });
+    } else if (cellRect.right > wrapRect.right - 6) {
+        wrap.scrollBy({ left: cellRect.right - wrapRect.right + 12, behavior: motionBehavior() });
+    }
+}
+
+function selectSyllableCell(key, { scrollInspector = false, forceSelect = false } = {}) {
+    const nextKey = (!forceSelect && syllableTableState.activeCellKey === key) ? null : key;
     syllableTableState.activeCellKey = nextKey;
     if (nextKey && !extraLoaded && !extraLoadFailed) {
         ensureExtraLoaded({ silent: true });
     }
 
-    const resultsDiv = $('results');
+    const sylView = $('syllableView');
     const slot = $('syllableInspectorSlot');
-    if (resultsDiv && slot) {
-        markActiveSyllableCell(resultsDiv);
-        const { cells } = buildSyllableGrid();
-        slot.innerHTML = renderSyllableInspector(nextKey ? cells.get(nextKey) : null);
+    if (sylView && slot) {
+        const wasOpen = !slot.hidden && Boolean(slot.firstElementChild);
+        markActiveSyllableCell();
+        refreshSyllableInspector(slot, wasOpen);
+        if (scrollInspector && nextKey) ensureSyllableCellVisible(nextKey);
     } else {
         renderSyllableTable();
     }
-    if (scrollInspector && nextKey) {
-        document.querySelector('.inspector-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function navigateSyllableCellByArrow(arrowKey) {
+    const view = activeSyllableView();
+    if (!view) return false;
+    const currentKey = syllableTableState.activeCellKey
+        || document.activeElement?.closest?.('.syl-cell[data-syl-cell]')?.dataset.sylCell;
+    if (!currentKey) return false;
+    const curCell = view.querySelector(`.syl-cell[data-syl-cell="${CSS.escape(currentKey)}"]`);
+    if (!curCell) return false;
+    const tr = curCell.closest('tr');
+    const tbody = tr?.parentElement;
+    if (!tr || !tbody) return false;
+
+    if (arrowKey === 'ArrowLeft' || arrowKey === 'ArrowRight') {
+        const rowCells = Array.from(tr.querySelectorAll('.syl-cell[data-syl-cell]'));
+        const idx = rowCells.indexOf(curCell);
+        const target = rowCells[idx + (arrowKey === 'ArrowRight' ? 1 : -1)];
+        if (target) {
+            target.focus({ preventScroll: true });
+            selectSyllableCell(target.dataset.sylCell, { scrollInspector: true, forceSelect: true });
+        }
+        return true;
     }
+    const allTds = Array.from(tr.querySelectorAll('td'));
+    const colIdx = allTds.indexOf(curCell);
+    if (colIdx < 0) return false;
+    const rows = Array.from(tbody.rows);
+    const step = arrowKey === 'ArrowDown' ? 1 : -1;
+    for (let r = rows.indexOf(tr) + step; r >= 0 && r < rows.length; r += step) {
+        const cand = rows[r].querySelectorAll('td')[colIdx];
+        if (cand?.dataset?.sylCell) {
+            cand.focus({ preventScroll: true });
+            selectSyllableCell(cand.dataset.sylCell, { scrollInspector: true, forceSelect: true });
+            return true;
+        }
+    }
+    return true;
 }
 
 function renderOptionButtons(options, current, attr) {
     return options.map(({ val, label, title }) =>
-        `<button type="button" class="${current === val ? 'is-active' : ''}" data-${attr}="${val}"${title ? ` title="${escapeHtml(title)}"` : ''}>${escapeHtml(label)}</button>`
+        `<button type="button" class="${current === val ? 'is-active' : ''}" aria-pressed="${current === val}" data-${attr}="${val}"${title ? ` title="${escapeHtml(title)}"` : ''}>${escapeHtml(label)}</button>`
     ).join('');
 }
 
@@ -2460,44 +2649,76 @@ function formatBatchRubyTitle(row, chosen, rhymeGroup) {
     ].filter(Boolean).join('-');
 }
 
-function setSlotHtml(slot, html, noAnim = false) {
-    if (!slot) return;
-    slot.innerHTML = html;
-    if (noAnim) slot.firstElementChild?.classList.add('no-anim');
+// 選字和切換韻群只更新標記，保留長文的 DOM、焦點和滾動位置。
+function syncBatchHighlights() {
+    const { rows, selections, activeOcc, lastOcc, rhymeAnalysis } = _batchState;
+    const active = batchRhymeMode !== 'off' && activeOcc != null
+        ? getChosenReadingItem(rows[activeOcc], selections) : null;
+    const rhyme = active?._ph?.broadRhyme;
+    const tabOcc = activeOcc ?? lastOcc ?? rows.find(row => row.items.length)?.occIdx;
+    document.querySelectorAll('.batch-passage-body [data-occ-idx]').forEach(el => {
+        const i = Number(el.dataset.occIdx);
+        const peer = active && i !== activeOcc ? getChosenReadingItem(rows[i], selections) : null;
+        const classes = el.classList;
+        classes.toggle('is-active', i === activeOcc);
+        classes.toggle('is-peer-rhyme', Boolean(rhyme && peer?._ph?.broadRhyme === rhyme));
+        classes.toggle('is-peer-domain', Boolean(active?.a && peer?.a === active.a));
+        classes.toggle('is-rhyme-dimmed', Boolean(batchActiveRhymeKey && rhymeAnalysis?.occToGroup.get(i)?.key !== batchActiveRhymeKey));
+        const tabIndex = i === tabOcc ? 0 : -1;
+        if (el.tabIndex !== tabIndex) el.tabIndex = tabIndex;
+    });
 }
 
-function updateBatchPassageDom(state) {
-    const passageBody = document.querySelector('.batch-passage-body');
-    if (!state || !passageBody) return false;
-    const prevScrollTop = passageBody.scrollTop;
-    const focusedOcc = passageBody.contains(document.activeElement)
-        ? document.activeElement.closest('.ruby-char[data-occ-idx]')?.dataset.occIdx
-        : null;
-    passageBody.innerHTML = renderBatchPassageLines(state, state.rhymeAnalysis);
-    passageBody.scrollTop = prevScrollTop;
-    if (focusedOcc != null) {
-        passageBody.querySelector(`.ruby-char[data-occ-idx="${focusedOcc}"]`)?.focus({ preventScroll: true });
-    }
-    return true;
+function getInspectorRestingTop(panel) {
+    if (!panel) return window.innerHeight;
+    const rect = panel.getBoundingClientRect();
+    const slot = panel.parentElement;
+    const bottomPad = slot ? (parseFloat(getComputedStyle(slot).paddingBottom) || 0) : 0;
+    return Math.min(rect.top, window.innerHeight - rect.height - bottomPad);
 }
 
-function ensureBatchOccVisible(occIdx) {
+function ensureBatchOccVisible(occIdx, { behavior = motionBehavior() } = {}) {
     const charEl = document.querySelector(`.batch-passage-body .ruby-char[data-occ-idx="${occIdx}"]`);
     const drawerPanel = $('batchInspectorSlot')?.querySelector('.inspector-panel');
-    if (!charEl || !drawerPanel) return;
-    const charRect = charEl.getBoundingClientRect();
-    const drawerTop = drawerPanel.getBoundingClientRect().top;
-    const overlap = charRect.bottom - (drawerTop - 16);
-    if (overlap <= 0) return;
+    if (!charEl) return;
     const body = charEl.closest('.batch-passage-body');
-    if (body && body.scrollHeight > body.clientHeight) {
-        const availScroll = body.scrollHeight - body.clientHeight - body.scrollTop;
-        const bodyDelta = Math.min(overlap, Math.max(0, availScroll));
-        if (bodyDelta > 0) body.scrollBy({ top: bodyDelta, behavior: 'smooth' });
-        const remain = overlap - bodyDelta;
-        if (remain > 0) window.scrollBy({ top: remain, behavior: 'smooth' });
-    } else {
-        window.scrollBy({ top: overlap, behavior: 'smooth' });
+
+    const align = scrollBehavior => {
+        if (!charEl.isConnected) return;
+        const liveDrawer = $('batchInspectorSlot')?.querySelector('.inspector-panel');
+        const visBottom = getInspectorRestingTop(liveDrawer) - 20;
+        if (body && body.scrollHeight > body.clientHeight + 1) {
+            const bodyRect = body.getBoundingClientRect();
+            const charRect = charEl.getBoundingClientRect();
+            const topEdge = Math.max(bodyRect.top, 0) + 18;
+            const botEdge = Math.min(bodyRect.bottom, visBottom);
+            if (charRect.top < topEdge) {
+                body.scrollBy({ top: charRect.top - topEdge - 6, behavior: scrollBehavior });
+            } else if (charRect.bottom > botEdge) {
+                const availScroll = body.scrollHeight - body.clientHeight - body.scrollTop;
+                const bodyDelta = Math.min(charRect.bottom - botEdge, Math.max(0, availScroll));
+                if (bodyDelta > 0) body.scrollBy({ top: bodyDelta, behavior: scrollBehavior });
+                const remain = (charRect.bottom - botEdge) - bodyDelta;
+                if (remain > 0) window.scrollBy({ top: remain, behavior: scrollBehavior });
+                return;
+            }
+        }
+        const rect = charEl.getBoundingClientRect();
+        if (rect.top < 18) {
+            window.scrollBy({ top: rect.top - 28, behavior: scrollBehavior });
+        } else if (rect.bottom > visBottom) {
+            window.scrollBy({ top: rect.bottom - visBottom, behavior: scrollBehavior });
+        }
+    };
+
+    align(behavior);
+    if (drawerPanel && !drawerPanel.classList.contains('no-anim')) {
+        drawerPanel.addEventListener('animationend', () => {
+            if (_batchState?.activeOcc !== occIdx || !charEl.isConnected) return;
+            const liveDrawer = $('batchInspectorSlot')?.querySelector('.inspector-panel');
+            const visBottom = getInspectorRestingTop(liveDrawer) - 20;
+            if (charEl.getBoundingClientRect().bottom > visBottom + 2) align('auto');
+        }, { once: true });
     }
 }
 
@@ -2510,103 +2731,85 @@ function buildResizableBoxAttrs(key) {
 
 function renderResizeHandlesHtml(key, { bottomAnchored = false } = {}) {
     const vDir = bottomAnchored ? 'n' : 's';
-    const cornerDir = bottomAnchored ? 'ne' : 'se';
-    return `<span class="box-resize-edge is-v is-${vDir}" data-resize-box="${key}" title="上下拖動調整高度（雙擊恢復默認）" aria-hidden="true"></span>` +
-        `<span class="box-resize-grip is-${cornerDir}" data-resize-box="${key}" title="上下拖動調整高度（雙擊恢復默認）" aria-hidden="true"></span>`;
+    const edge = `<span class="box-resize-edge is-v is-${vDir}" data-resize-box="${key}" title="上下拖動調整高度（雙擊恢復默認）" aria-hidden="true"></span>`;
+    if (bottomAnchored) return edge;
+    return `${edge}<span class="box-resize-grip is-se" data-resize-box="${key}" title="上下拖動調整高度（雙擊恢復默認）" aria-hidden="true"></span>`;
 }
 
-function syncBatchInspectorPadding() {
-    const container = document.querySelector('.batch-container');
-    if (!container) return;
-    const panel = $('batchInspectorSlot')?.hidden ? null : $('batchInspectorSlot')?.querySelector('.inspector-panel');
-    if (panel) {
-        container.classList.add('has-inspector');
-        container.style.setProperty('--batch-insp-pad', `${Math.ceil(panel.getBoundingClientRect().height) + 24}px`);
-    } else {
-        container.classList.remove('has-inspector');
-        container.style.removeProperty('--batch-insp-pad');
+function selectBatchOcc(occIdx, { focus = false, focusOnly = false } = {}) {
+    if (occIdx != null) _batchState.lastOcc = occIdx;
+    if (!focusOnly) {
+        _batchState.activeOcc = occIdx;
+        if (occIdx != null && !extraLoaded && !extraLoadFailed) ensureExtraLoaded({ silent: true });
+        const slot = $('batchInspectorSlot');
+        updateInspectorSlot(slot, renderBatchInspector(_batchState), !slot.hidden);
     }
+    syncBatchHighlights();
+    if (occIdx == null) return;
+    if (focus) document.querySelector(`.ruby-char[data-occ-idx="${occIdx}"]`)?.focus({ preventScroll: true });
+    ensureBatchOccVisible(occIdx);
 }
 
-function updateBatchInspectorSlot(slot, html, noAnim = false) {
-    if (!slot) return;
-    slot.hidden = !html;
-    setSlotHtml(slot, html, noAnim);
-    syncBatchInspectorPadding();
-}
-
-function toggleBatchOcc(occIdx) {
-    if (!_batchState) return;
-    const nextOcc = _batchState.activeOcc === occIdx ? null : occIdx;
-    _batchState.activeOcc = nextOcc;
-    if (nextOcc != null && !extraLoaded && !extraLoadFailed) {
-        ensureExtraLoaded({ silent: true });
+function stepBatchOcc(delta, polyphoneOnly = false) {
+    const { activeOcc, rows } = _batchState;
+    const start = activeOcc ?? Number(document.activeElement?.closest('[data-occ-idx]')?.dataset.occIdx);
+    if (!Number.isInteger(start)) return false;
+    for (let i = start + delta; i >= 0 && i < rows.length; i += delta) {
+        if (rows[i].items.length < (polyphoneOnly ? 2 : 1)) continue;
+        selectBatchOcc(i, { focus: true, focusOnly: activeOcc == null });
+        break;
     }
-
-    const slot = $('batchInspectorSlot');
-    if (slot && updateBatchPassageDom(_batchState)) {
-        const wasOpen = !slot.hidden && Boolean(slot.firstElementChild);
-        const html = renderBatchInspector(_batchState);
-        updateBatchInspectorSlot(slot, html, wasOpen);
-        if (nextOcc != null && html) ensureBatchOccVisible(nextOcc);
-    } else {
-        renderBatchResults(_batchState.text);
-    }
-}
-
-function refreshBatchSlotsInPlace({ updatePassage = false } = {}) {
-    const rhymeSlot = $('batchRhymeSlot');
-    const inspSlot = $('batchInspectorSlot');
-    if (!rhymeSlot || !inspSlot || !document.querySelector('.batch-passage-body')) return false;
-    const rhymeAnalysis = analyzeBatchRhymes(_batchState);
-    if (batchActiveRhymeKey && !rhymeAnalysis?.groups.some(g => g.key === batchActiveRhymeKey)) {
-        batchActiveRhymeKey = null;
-    }
-    _batchState.rhymeAnalysis = rhymeAnalysis;
-    setSlotHtml(rhymeSlot, renderBatchRhymeSummary(rhymeAnalysis), true);
-    if (updatePassage || _batchState.activeOcc != null) {
-        updateBatchInspectorSlot(inspSlot, renderBatchInspector(_batchState), true);
-    }
-    if (updatePassage) updateBatchPassageDom(_batchState);
     return true;
 }
 
-function applyBatchReading(occIdx, rIdx, allChar = null) {
-    if (!_batchState) return;
-    if (allChar) {
-        _batchState.rows.forEach(row => {
-            if (row.char === allChar) _batchState.selections.set(row.occIdx, rIdx);
-        });
-    } else if (Number.isFinite(occIdx)) {
-        _batchState.selections.set(occIdx, rIdx);
-    }
-
-    if (!refreshBatchSlotsInPlace({ updatePassage: true })) {
-        const prevScrollY = window.scrollY;
-        renderBatchResults(_batchState.text);
-        window.scrollTo(0, prevScrollY);
-    }
-
-    if (Number.isFinite(occIdx)) {
-        document.querySelector(`.batch-reading-item[data-select-occ="${occIdx}"][data-select-reading="${rIdx}"]`)?.focus({ preventScroll: true });
-    }
+function refreshBatchDetails(noAnim = true) {
+    const slot = $('batchRhymeSlot');
+    if (!slot) return;
+    slot.innerHTML = renderBatchRhymeSummary(_batchState.rhymeAnalysis, noAnim);
+    updateInspectorSlot($('batchInspectorSlot'), renderBatchInspector(_batchState), noAnim);
+    if (_batchState.activeOcc != null) ensureBatchOccVisible(_batchState.activeOcc);
 }
 
-function syncBatchRubyFieldInPlace() {
-    document.querySelectorAll('[data-batch-ruby]').forEach(btn => {
-        btn.classList.toggle('is-active', btn.dataset.batchRuby === batchRubyField);
-    });
-    updateBatchPassageDom(_batchState);
+function refreshBatchReadings(noAnim = true) {
+    const state = _batchState;
+    const body = document.querySelector('.batch-passage-body');
+    const scrollTop = body.scrollTop;
+    state.rhymeAnalysis = analyzeBatchRhymes(state);
+    if (batchActiveRhymeKey && !state.rhymeAnalysis?.groups.some(g => g.key === batchActiveRhymeKey)) {
+        batchActiveRhymeKey = null;
+    }
+    const reset = document.querySelector('[data-batch-reset-readings]');
+    reset.hidden = !state.selections.size;
+    reset.textContent = `重置讀音 (${state.selections.size})`;
+    body.innerHTML = renderBatchPassageLines(state);
+    syncBatchHighlights();
+    refreshBatchDetails(noAnim);
+    body.scrollTop = scrollTop;
 }
 
-function syncBatchRhymeFilterInPlace() {
-    const activeKey = batchActiveRhymeKey;
-    document.querySelectorAll('.rhyme-group-row[data-rhyme-key]').forEach(row => {
-        row.classList.toggle('is-focused', activeKey != null && row.dataset.rhymeKey === activeKey);
+function applyBatchReading({ selectReading, selectOcc, selectAllChar }) {
+    const { selections, rows } = _batchState;
+    const index = Number(selectReading);
+    if (selectAllChar) {
+        for (const row of rows) {
+            if (row.char === selectAllChar) selections.set(row.occIdx, index);
+        }
+    } else {
+        selections.set(Number(selectOcc), index);
+    }
+    refreshBatchReadings();
+    updateSearchUrl({ replace: true });
+    const cls = selectAllChar ? '.batch-apply-all-btn' : '.batch-reading-select';
+    $('batchInspectorSlot').querySelector(`${cls}[data-select-reading="${index}"]`)?.focus({ preventScroll: true });
+}
+
+function filterBatchRhyme(key) {
+    batchActiveRhymeKey = batchActiveRhymeKey === key ? null : key;
+    document.querySelectorAll('[data-rhyme-key]').forEach(row => {
+        row.classList.toggle('is-focused', row.dataset.rhymeKey === batchActiveRhymeKey);
     });
-    const resetBtn = document.querySelector('[data-rhyme-group-reset]');
-    if (resetBtn) resetBtn.hidden = !activeKey;
-    updateBatchPassageDom(_batchState);
+    document.querySelector('[data-rhyme-group-reset]').hidden = !batchActiveRhymeKey;
+    syncBatchHighlights();
 }
 
 function copyBatchOutput(format, btn) {
@@ -2637,103 +2840,94 @@ function copyBatchOutput(format, btn) {
     }
 }
 
+function copyCurrentResultsTsv(btn) {
+    if (!currentResults.length) return;
+    const sorted = sortResults(currentResults, currentSort);
+    const lines = ['字\t擬音\t拼音\t聲首\t諧聲域', ...sorted.map(it =>
+        `${it.z || ''}\t${it.y || ''}\t${it.p || ''}\t${it.m || ''}\t${it.a || ''}`
+    )];
+    copyText(lines.join('\n'), btn);
+}
+
 function handleResultsClick(event) {
-    if (!(event.target instanceof Element)) return;
-    const hit = sel => event.target.closest(sel);
-    if (hit('[data-return-to-search]')) return returnToDictionaryView();
+    const el = event.target.closest('button, [data-syl-cell], [data-occ-idx]');
+    if (!el || el.disabled) return;
+    const data = el.dataset;
 
-    const copyBtn = hit('.copy-btn');
-    if (copyBtn) return copyText(copyBtn.dataset.copyText || '', copyBtn);
-
-    const searchBtn = hit('[data-exact-search], [data-char-search]');
-    if (searchBtn) {
-        const isExact = 'exactSearch' in searchBtn.dataset;
-        applySearch((isExact ? searchBtn.dataset.exactSearch : searchBtn.dataset.charSearch) || '', isExact ? 'exact' : 'default', true);
-        return;
-    }
-
-    if (hit('[data-clear-all-filters]')) return clearAllFilters(true);
-    const retryModeBtn = hit('[data-retry-mode]');
-    if (retryModeBtn) return applySearch(currentQuery, retryModeBtn.dataset.retryMode || 'default');
-    const jumpBtn = hit('[data-jump-result]');
-    if (jumpBtn) return jumpToResult(jumpBtn.dataset.jumpResult);
-    if (hit('[data-retry-extra]')) {
+    // 字典、批量標音與音節表共用的操作。
+    if ('copyText' in data) return copyText(data.copyText, el);
+    if ('exactSearch' in data) return applySearch(data.exactSearch, 'exact', true);
+    if ('charSearch' in data) return applySearch(data.charSearch, 'default', true);
+    if (data.applySample) return applyModeSample(data.applySample);
+    if (data.openFilter) return toggleFilterPanel(true);
+    if (data.retryExtra) {
         if (!dictionaryReady) return initDictionary();
-        return ensureExtraLoaded({ forceRetry: true, silent: false });
+        el.disabled = true;
+        el.textContent = '重試中…';
+        return ensureExtraLoaded({ forceRetry: true, silent: true });
     }
+    if (event.currentTarget === $('syllableView')) return handleSyllableClick(data);
+    if (_batchState) return handleBatchClick(el);
 
-    const sylVGroup = hit('[data-syl-vgroup]');
-    if (sylVGroup) return updateSyllableState({ vGroup: sylVGroup.dataset.sylVgroup || 'all', activeCellKey: null });
-    const sylMed = hit('[data-syl-med]');
-    if (sylMed) return updateSyllableState({ medial: sylMed.dataset.sylMed || 'all', activeCellKey: null });
-    const sylMode = hit('[data-syl-mode]');
-    if (sylMode) return updateSyllableState({ displayMode: sylMode.dataset.sylMode === 'ipa' ? 'ipa' : 'char' });
-    if (hit('[data-syl-empty]')) return updateSyllableState({ hideEmpty: !syllableTableState.hideEmpty });
-    const sylJump = hit('[data-syl-jump]');
-    if (sylJump) return jumpToSyllableGroup(sylJump.dataset.sylJump);
-    const sylCell = hit('[data-syl-cell]');
-    if (sylCell) return selectSyllableCell(sylCell.dataset.sylCell, { scrollInspector: true });
-    if (hit('[data-close-syl-inspector]')) return selectSyllableCell(syllableTableState.activeCellKey);
-
-    const exportBtn = hit('.export-btn');
-    if (exportBtn) return exportCard(exportBtn.closest('.result-card'));
-    const batchExportBtn = hit('[data-batch-export]');
-    if (batchExportBtn) return exportCard(document.querySelector('.batch-passage-card'), batchExportBtn);
-
-    const pageBtn = hit('.pagination-pages button[data-page]');
-    if (pageBtn && !pageBtn.disabled) return goToPage(pageBtn.dataset.page);
-
-    if (!_batchState) return;
-
-    const batchRubyBtn = hit('[data-batch-ruby]');
-    if (batchRubyBtn) {
-        const nextField = batchRubyBtn.dataset.batchRuby === 'p' ? 'p' : 'y';
-        if (nextField !== batchRubyField) {
-            batchRubyField = nextField;
-            syncBatchRubyFieldInPlace();
-        }
-        return;
+    if (data.clearAllFilters) return clearAllFilters(true);
+    if (data.retryMode) return applySearch(currentQuery, data.retryMode);
+    if (data.jumpResult) return jumpToResult(data.jumpResult);
+    if (data.copyResults) return copyCurrentResultsTsv(el);
+    if (data.page) return goToPage(data.page);
+    if (el.classList.contains('export-btn')) return exportCard(el.closest('.result-card'));
+    if (data.resultLayout && data.resultLayout !== resultLayout) {
+        resultLayout = data.resultLayout;
+        writeStorage(RESULT_LAYOUT_STORAGE_KEY, resultLayout);
+        refreshResultView('[data-result-layout].is-active');
     }
-    const batchRhymeBtn = hit('[data-batch-rhyme]');
-    if (batchRhymeBtn) {
-        const nextMode = batchRhymeBtn.dataset.batchRhyme || 'off';
-        if (nextMode !== batchRhymeMode) {
-            batchRhymeMode = nextMode;
-            batchActiveRhymeKey = null;
-            renderBatchResults(_batchState.text);
-        }
-        return;
+}
+
+function handleSyllableClick(data) {
+    if (data.returnToSearch) return returnToDictionaryView();
+    if (data.resetSylFilters) return clearSyllableSearch({ resetFilters: true });
+    if (data.clearSylSearch) return clearSyllableSearch({ focus: true });
+    if (data.sylVgroup) return updateSyllableState({ vGroup: data.sylVgroup, activeCellKey: null });
+    if (data.sylMed) return updateSyllableState({ medial: data.sylMed, activeCellKey: null });
+    if (data.sylMode) return updateSyllableState({ displayMode: data.sylMode });
+    if (data.sylEmpty) return updateSyllableState({ hideEmpty: !syllableTableState.hideEmpty });
+    if (data.sylJump) return jumpToSyllableGroup(data.sylJump);
+    if (data.sylCell) return selectSyllableCell(data.sylCell, { scrollInspector: true });
+    if (data.closeSylInspector) selectSyllableCell(syllableTableState.activeCellKey);
+}
+
+function handleBatchClick(el) {
+    const data = el.dataset;
+    if (data.batchExport) return exportCard(document.querySelector('.batch-passage-card'), el);
+    if (data.batchCopy) return copyBatchOutput(data.batchCopy, el);
+    if (data.batchStep) return stepBatchOcc(Number(data.batchStep), Boolean(data.batchStepPoly));
+    if (data.jumpOcc) return selectBatchOcc(Number(data.jumpOcc), { focus: true });
+    if (data.closeInspector) return selectBatchOcc(null);
+    if (data.occIdx) {
+        const i = Number(data.occIdx);
+        return selectBatchOcc(i === _batchState.activeOcc ? null : i);
     }
-    if (hit('[data-batch-particles]')) {
-        batchIgnoreParticles = !batchIgnoreParticles;
+    if (data.selectReading) return applyBatchReading(data);
+    if (data.batchResetReadings) {
+        _batchState.selections.clear();
+        refreshBatchReadings();
+        return updateSearchUrl({ replace: true });
+    }
+    if (data.rhymeGroupReset || data.rhymeGroupFilter) return filterBatchRhyme(data.rhymeGroupFilter || null);
+    if (data.batchRuby && data.batchRuby !== batchRubyField) {
+        batchRubyField = data.batchRuby;
+        syncOptionButtons(document, 'batch-ruby', batchRubyField);
+        const { rows, selections } = _batchState;
+        document.querySelectorAll('.ruby-char[data-occ-idx]').forEach(ruby => {
+            const item = getChosenReadingItem(rows[ruby.dataset.occIdx], selections);
+            ruby.querySelector('rt').textContent = item[batchRubyField] || '—';
+        });
+    }
+    if (data.batchParticles || (data.batchRhyme && data.batchRhyme !== batchRhymeMode)) {
+        if (data.batchParticles) batchIgnoreParticles = !batchIgnoreParticles;
+        else batchRhymeMode = data.batchRhyme;
         batchActiveRhymeKey = null;
-        return renderBatchResults(_batchState.text);
+        renderBatchResults(_batchState.text);
     }
-    if (hit('[data-rhyme-group-reset]')) {
-        batchActiveRhymeKey = null;
-        return syncBatchRhymeFilterInPlace();
-    }
-    const rhymeGroupChip = hit('[data-rhyme-group-filter]');
-    if (rhymeGroupChip) {
-        const key = rhymeGroupChip.dataset.rhymeGroupFilter || null;
-        batchActiveRhymeKey = batchActiveRhymeKey === key ? null : key;
-        return syncBatchRhymeFilterInPlace();
-    }
-    const rubyChar = hit('.ruby-char[data-occ-idx]');
-    if (rubyChar) return toggleBatchOcc(parseInt(rubyChar.dataset.occIdx, 10));
-    if (hit('[data-close-inspector]')) return toggleBatchOcc(_batchState.activeOcc);
-
-    const selectReadingEl = hit('[data-select-reading]');
-    if (selectReadingEl) {
-        return applyBatchReading(
-            parseInt(selectReadingEl.dataset.selectOcc, 10),
-            parseInt(selectReadingEl.dataset.selectReading, 10) || 0,
-            selectReadingEl.dataset.selectAllChar || null
-        );
-    }
-
-    const batchCopyBtn = hit('[data-batch-copy]');
-    if (batchCopyBtn) copyBatchOutput(batchCopyBtn.dataset.batchCopy, batchCopyBtn);
 }
 
 function updateDataUpdatedAt(timestamps) {
@@ -2777,25 +2971,81 @@ function activeViewNeedsExtra() {
     return Boolean((currentQuery || hasActiveFilters()) && currentResults.length > 0);
 }
 
+function captureResultsScrollAnchor() {
+    if (window.scrollY <= 0) return null;
+    const search = document.querySelector('.search-container');
+    const style = search ? getComputedStyle(search) : null;
+    const visTop = (search && style?.position === 'sticky')
+        ? Math.max(0, search.getBoundingClientRect().bottom)
+        : 0;
+    for (const el of document.querySelectorAll('#results .result-card[id]')) {
+        const r = el.getBoundingClientRect();
+        if (r.bottom > visTop + 4) return { kind: 'card', key: el.id, top: r.top };
+    }
+    for (const el of document.querySelectorAll('#results .reading-list details[data-result-index]')) {
+        const r = el.getBoundingClientRect();
+        if (r.bottom > visTop + 4) return { kind: 'row', key: el.dataset.resultIndex, top: r.top };
+    }
+    return null;
+}
+
 function refreshViewAfterExtraStateChange() {
     if (activePageView === 'syllable') {
-        const slot = $('syllableInspectorSlot');
-        if (slot && syllableTableState.activeCellKey) {
-            const { cells } = buildSyllableGrid();
-            slot.innerHTML = renderSyllableInspector(cells.get(syllableTableState.activeCellKey) || null);
-        }
+        if (syllableTableState.activeCellKey) refreshSyllableInspector($('syllableInspectorSlot'));
         return;
     }
     if (currentMode === 'batch' && _batchState) {
-        if (!refreshBatchSlotsInPlace()) renderBatchResults(_batchState.text);
+        refreshBatchDetails();
         return;
     }
     if ((currentQuery || hasActiveFilters()) &&
-        getSearchInputValue().trim() === currentQuery &&
         getSelectedMode() === currentMode) {
         const prevScrollY = window.scrollY;
-        searchDict(false, { animate: false, keepPage: true });
-        if (prevScrollY > 0) window.scrollTo(0, prevScrollY);
+        const anchor = captureResultsScrollAnchor();
+        const openRows = Array.from(document.querySelectorAll('.reading-list details[open]'), row => row.dataset.resultIndex);
+        const recordHistory = !!$('results').querySelector('[data-pending-history]');
+        searchDict(false, { animate: false, keepPage: true, recordHistory, query: currentQuery });
+        for (const index of openRows) {
+            const row = document.querySelector(`.reading-list details[data-result-index="${index}"]`);
+            if (row) {
+                row.open = true;
+                row._ensureBody?.();
+            }
+        }
+        if (anchor) {
+            const findTarget = () => anchor.kind === 'card'
+                ? document.getElementById(anchor.key)
+                : document.querySelector(`#results .reading-list details[data-result-index="${CSS.escape(anchor.key)}"]`);
+            const measuredCards = [];
+            if (anchor.kind === 'card') {
+                for (const card of document.querySelectorAll('#results .result-card[id]')) {
+                    card.style.contentVisibility = 'visible';
+                    measuredCards.push(card);
+                    if (card.id === anchor.key) break;
+                }
+            }
+            const align = () => {
+                const target = findTarget();
+                if (!target) return false;
+                const delta = target.getBoundingClientRect().top - anchor.top;
+                if (Math.abs(delta) > 1) window.scrollBy(0, delta);
+                return true;
+            };
+            if (align()) {
+                const settledY = window.scrollY;
+                requestAnimationFrame(() => {
+                    if (Math.abs(window.scrollY - settledY) <= 1) align();
+                    requestAnimationFrame(() => {
+                        for (const card of measuredCards) card.style.contentVisibility = '';
+                    });
+                });
+            } else {
+                for (const card of measuredCards) card.style.contentVisibility = '';
+                if (prevScrollY > 0) window.scrollTo(0, prevScrollY);
+            }
+        } else if (prevScrollY > 0) {
+            window.scrollTo(0, prevScrollY);
+        }
     }
 }
 
@@ -2848,15 +3098,7 @@ function ensureExtraLoaded({ forceRetry = false, silent = false } = {}) {
         ...currentDictionarySource,
         responses: new Map(),
     };
-    const loadExtra = toast => loadGzJson(
-        'extra.json.gz',
-        source,
-        toast ? (loaded, total) => showFloatingNotice(`下載釋義與注釋… ${formatProgress(loaded, total)}`, { duration: 0 }) : null,
-        {
-            inWorker: true,
-            onDecodeStart: toast ? () => showFloatingNotice('正在解析釋義與注釋…', { duration: 0 }) : null,
-        }
-    );
+    const loadExtra = () => loadGzJson('extra.json.gz', source, null, { inWorker: true });
 
     const run = async () => {
         try {
@@ -2879,7 +3121,6 @@ function ensureExtraLoaded({ forceRetry = false, silent = false } = {}) {
             }
 
             const fromLocalCache = Boolean(cachedExtraResp);
-            const showToast = !silent || !fromLocalCache;
 
             if (!fromLocalCache && (forceRetry || Date.now() - (source.networkVerifiedAt || 0) > 5000)) {
                 const latest = await fetchDictionaryVersion({ bypassCache: true }).catch(() => null);
@@ -2894,14 +3135,10 @@ function ensureExtraLoaded({ forceRetry = false, silent = false } = {}) {
                 }
             }
 
-            if (showToast) {
-                showFloatingNotice(fromLocalCache ? '讀取本地釋義與注釋…' : '下載釋義與注釋…', { duration: 0 });
-            }
-
             let extraResult;
             let loadedFromCache = fromLocalCache;
             try {
-                extraResult = await loadExtra(showToast);
+                extraResult = await loadExtra();
                 validateDictionaryPair(dictData, extraResult.data, source, extraResult.extraSig);
             } catch (err) {
                 if (loadedFromCache && err?.code === 'DICT_MISMATCH') {
@@ -2913,8 +3150,7 @@ function ensureExtraLoaded({ forceRetry = false, silent = false } = {}) {
                     if (latest && isNewerDictionaryRelease(source, latest)) {
                         return await reloadDictionaryPair(latest, { silent: false });
                     }
-                    showFloatingNotice('重新下載釋義與注釋…', { duration: 0 });
-                    extraResult = await loadExtra(true);
+                    extraResult = await loadExtra();
                     validateDictionaryPair(dictData, extraResult.data, source, extraResult.extraSig);
                 } else if (err?.code === 'DICT_MISMATCH' && !loadedFromCache) {
                     const latest = await fetchDictionaryVersion({ bypassCache: true });
@@ -2954,16 +3190,12 @@ function ensureExtraLoaded({ forceRetry = false, silent = false } = {}) {
                     showFloatingNotice('釋義已載入，但無法保存至本地緩存', { isError: true, duration: 4000 });
                 } else {
                     requestDictionaryPersistence();
-                    if (showToast) showFloatingNotice('釋義與注釋加載完成', { duration: 1200 });
                 }
-            } else if (showToast) {
-                showFloatingNotice(null, { duration: 400 });
             }
             return true;
         } catch (error) {
             console.error('擴充字典加載錯誤:', error);
             extraLoadFailed = true;
-            showFloatingNotice('釋義加載失敗，基礎查音仍可正常使用', { isError: true, duration: 4200 });
             refreshViewAfterExtraStateChange();
             return false;
         } finally {
@@ -2975,7 +3207,7 @@ function ensureExtraLoaded({ forceRetry = false, silent = false } = {}) {
     return extraLoadPromise;
 }
 
-async function initDictionary() {
+async function initDictionary({ bypassCache = false } = {}) {
     if (dictionaryLoading) return;
     if (dictionaryReady) {
         if (!extraLoaded) await ensureExtraLoaded({ forceRetry: true, silent: false });
@@ -2986,34 +3218,41 @@ async function initDictionary() {
     const input = $('searchInput');
     const btn = $('searchBtn');
     const onBaseProgress = (loaded, total) => {
-        input.placeholder = `下載基礎字庫… ${formatProgress(loaded, total)}`;
+        if (input) input.placeholder = `下載基礎字庫… ${formatProgress(loaded, total)}`;
         setLoadProgress(total ? Math.round((loaded / total) * 100) : null);
     };
 
     try {
-        btn.dataset.action = 'loading';
-        btn.disabled = false;
-        btn.textContent = pendingUserSearch ? '待查詢…' : '加載中…';
-        input.placeholder = '讀取本地字庫…';
+        if (btn) {
+            btn.dataset.action = 'loading';
+            btn.disabled = false;
+            btn.textContent = pendingUserSearch ? '待查詢…' : '加載中…';
+        }
+        if (input) input.placeholder = '讀取本地字庫…';
         setLoadProgress(null);
 
-        let source = await getDictionarySource();
-        input.placeholder = source.fromCache ? '讀取本地基礎字庫…' : '下載基礎字庫…';
+        let source = await getDictionarySource({ bypassCache });
+        if (input) input.placeholder = source.fromCache ? '讀取本地基礎字庫…' : '下載基礎字庫…';
         let baseResult;
         let reusableExtra = null;
         try {
             baseResult = await loadGzJson('base.json.gz', source, onBaseProgress);
             validateBaseData(baseResult.data, source);
         } catch (cacheErr) {
-            if (!source.fromCache || cacheErr?.code !== 'DICT_MISMATCH') throw cacheErr;
-            console.warn('本地基礎字庫無效，重新下載:', cacheErr);
+            if (cacheErr?.code !== 'DICT_MISMATCH') throw cacheErr;
             const previousSource = source;
-            const release = await fetchDictionaryVersion({ bypassCache: true }).catch(() => toDictionaryMeta(previousSource));
+            console.warn(previousSource.fromCache ? '本地基礎字庫無效，重新下載:' : '基礎字庫校驗不符，重新取得版本並下載:', cacheErr);
+            const release = previousSource.fromCache
+                ? await fetchDictionaryVersion({ bypassCache: true }).catch(() => toDictionaryMeta(previousSource))
+                : await fetchDictionaryVersion({ bypassCache: true });
             source = createDictionarySource(release);
-            input.placeholder = '重新下載基礎字庫…';
+            if (!previousSource.fromCache && isSameDictionaryRelease(previousSource, release)) {
+                source.bypassNetworkCache = true;
+            }
+            if (input) input.placeholder = '重新下載基礎字庫…';
             baseResult = await loadGzJson('base.json.gz', source, onBaseProgress);
             validateBaseData(baseResult.data, source);
-            const cachedExtra = previousSource.responses.get('extra.json.gz');
+            const cachedExtra = previousSource.fromCache ? previousSource.responses.get('extra.json.gz') : null;
             if (cachedExtra && isSameDictionaryRelease(previousSource, source)) {
                 source.responses.set('extra.json.gz', cachedExtra);
                 (source.cachedUrls ||= new Set()).add('extra.json.gz');
@@ -3045,9 +3284,11 @@ async function initDictionary() {
         if (baseSaved) requestDictionaryPersistence();
 
         setLoadProgress(false);
-        btn.disabled = false;
-        btn.dataset.action = 'search';
-        btn.textContent = '查詢';
+        if (btn) {
+            btn.disabled = false;
+            btn.dataset.action = 'search';
+            btn.textContent = '查詢';
+        }
         syncSearchModeUI();
 
         const userTyped = getSearchInputValue().trim();
@@ -3056,26 +3297,29 @@ async function initDictionary() {
             searchDict(true, { recordHistory: true });
         } else if (!userTyped) {
             loadFromUrl();
+        } else if (welcomePage?.hidden) {
+            renderWelcomePage(true);
         }
 
         if (source.fromCache) {
             scheduleDictionaryCacheRefresh(currentDictionarySource);
         }
 
-        if (source.hasExtra && activeViewNeedsExtra()) {
+        if (!source.hasExtra || activeViewNeedsExtra()) {
+            // Persist both files after first use quietly in the background without popping toasts.
             scheduleIdleTask(() => ensureExtraLoaded({ silent: true }));
-        } else if (!source.hasExtra) {
-            // Persist both files after first use, even when no entry has been opened yet.
-            scheduleIdleTask(() => ensureExtraLoaded({ silent: !activeViewNeedsExtra() }));
         }
     } catch (error) {
         console.error('基礎字典加載錯誤:', error);
         setLoadProgress(false);
         updateDataUpdatedAt([]);
-        input.placeholder = '加載字典失敗，請檢查網絡';
-        btn.textContent = '重試';
-        btn.dataset.action = 'retry';
-        btn.disabled = false;
+        renderWelcomePage();
+        if (input) input.placeholder = '加載字典失敗，請檢查網絡';
+        if (btn) {
+            btn.textContent = '重試';
+            btn.dataset.action = 'retry';
+            btn.disabled = false;
+        }
     } finally {
         dictionaryLoading = false;
     }
@@ -3086,10 +3330,6 @@ function loadFromUrl() {
     const q = params.get('q') || '';
     const view = params.get('view');
     isSampleQuery = false;
-    currentSort = 'default';
-    clearAllFilters(false, true);
-    setSearchMode(params.get('mode') || 'default');
-
     if (view === 'syllable') {
         if (q) setSearchInputValue(q);
         openSyllableTableView(false);
@@ -3097,9 +3337,41 @@ function loadFromUrl() {
     }
 
     activePageView = 'dict';
-    if (q) {
+    clearAllFilters(false, true);
+    const state = window.history.state?.pboc;
+    setSearchMode(params.get('mode') || state?.mode || 'default');
+    if (getSelectedMode() === 'batch') {
+        const batchText = q || state?.batch?.text || '';
+        if (batchText) {
+            _batchState = buildBatchState(batchText);
+            if (Array.isArray(state?.batch?.selections)) {
+                for (const [occIdx, rIdx] of state.batch.selections) {
+                    const row = _batchState.rows[occIdx];
+                    if (row && Number.isInteger(rIdx) && rIdx >= 0 && rIdx < row.items.length) {
+                        _batchState.selections.set(occIdx, rIdx);
+                    }
+                }
+            }
+            setSearchInputValue(batchText);
+            searchDict(false, { keepPage: true });
+            return;
+        }
+    }
+    if (state?.filters && getSelectedMode() !== 'batch') {
+        for (const { dim } of FILTER_GROUPS) {
+            for (const value of state.filters[dim] || []) {
+                if (FILTER_LABELS.get(dim).has(value)) activeFilters[dim].add(value);
+            }
+        }
+        pruneConflictingInitials();
+    }
+    currentSort = SORT_OPTIONS.find(o => o.value === state?.sort)?.value || 'default';
+    if (state?.layout) resultLayout = state.layout === 'compact' ? 'compact' : 'full';
+    currentPage = state?.page || 1;
+    pageSize = normalizePageSize(state?.size || readStorage(PAGE_SIZE_STORAGE_KEY));
+    if (q || hasActiveFilters()) {
         setSearchInputValue(q);
-        searchDict(false);
+        searchDict(false, { keepPage: true });
     } else {
         setSearchInputValue('', { all: true });
         showWelcomeState({ updateUrl: false });
@@ -3136,7 +3408,7 @@ function parseLinks(text, formatText = escapeHtml) {
         if (url.length < 7) return formatText(url);
         const cleanUrl = url.replace(/[.,?!)\]]+$/, '');
         const href = cleanUrl.startsWith('http') ? cleanUrl : `https://${cleanUrl}`;
-        return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener" class="annotation-link">${escapeHtml(cleanUrl)}</a>${formatText(url.slice(cleanUrl.length))}`;
+        return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="annotation-link">${escapeHtml(cleanUrl)}</a>${formatText(url.slice(cleanUrl.length))}`;
     }, formatText);
 }
 
@@ -3156,9 +3428,10 @@ function parseMeaningTerms(query) {
 function searchMeaningItems(terms) {
     if (!terms.length) return [];
     return dictData.filter(item => {
+        const meta = item.d?.[0] || '';
         const senses = item.d?.[1] || [];
         const note = item.n || '';
-        return terms.every(t => senses.some(m => m.includes(t)) || note.includes(t));
+        return terms.every(t => meta.includes(t) || senses.some(m => m.includes(t)) || note.includes(t));
     });
 }
 
@@ -3209,27 +3482,26 @@ function updateSearchHistory(mutator, rerender = false) {
     if (rerender) renderSearchHistory();
 }
 
-function renderSearchHistory() {
+function renderSearchHistory(history = readSearchHistory()) {
     const container = $('searchHistory');
     if (!container) return;
-    const history = readSearchHistory();
     container.hidden = !history.length;
     if (!history.length) { container.replaceChildren(); return; }
 
     container.innerHTML = `
-        <div class="search-history-header">
-            <span class="search-history-title">最近查詢</span>
-            <button class="btn-outline is-danger history-clear-btn" type="button">清空歷史</button>
-        </div>
+        <span class="search-history-title">最近查詢</span>
         <ul class="search-history-list">${history.map(h => {
             const safeQ = escapeHtml(h.query);
             const modeLabel = MODE_DEFAULTS[h.mode]?.label || h.mode;
-            return `<li class="history-item" tabindex="0" data-query="${safeQ}" data-mode="${escapeHtml(h.mode)}">
-                <span class="history-item-query" title="${safeQ}">${safeQ}</span>
-                ${h.mode !== 'default' ? `<span class="history-item-mode">${escapeHtml(modeLabel)}</span>` : ''}
-                <button class="history-item-delete" type="button" title="刪除" aria-label="刪除此條歷史"><svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+            return `<li class="history-item" data-query="${safeQ}" data-mode="${escapeHtml(h.mode)}">
+                <button class="history-item-btn" type="button" title="${safeQ}">
+                    <span class="history-item-query">${safeQ}</span>
+                    ${h.mode !== 'default' ? `<span class="history-item-mode">${escapeHtml(modeLabel)}</span>` : ''}
+                </button>
+                <button class="history-item-delete" type="button" title="刪除" aria-label="刪除此條歷史">${ICON_CLOSE}</button>
             </li>`;
-        }).join('')}</ul>`;
+        }).join('')}</ul>
+        <button class="history-clear-btn" type="button" title="清空最近查詢">清空</button>`;
 }
 
 function sortResults(results, sortKey) {
@@ -3238,7 +3510,12 @@ function sortResults(results, sortKey) {
     if (cachedSortedSource === results && cachedSortedKey === sortKey && cachedSortedList) {
         return cachedSortedList;
     }
-    const sorted = [...results].sort((a, b) => zhCollator.compare(a[field] || '', b[field] || ''));
+    const sorted = [...results].sort((a, b) => {
+        const va = a[field] || '';
+        const vb = b[field] || '';
+        if (!va !== !vb) return va ? -1 : 1;
+        return zhCollator.compare(va, vb);
+    });
     cachedSortedSource = results;
     cachedSortedKey = sortKey;
     cachedSortedList = sorted;
@@ -3261,9 +3538,25 @@ function updateSearchUrl({ replace = false } = {}) {
         if (v == null) url.searchParams.delete(k);
         else url.searchParams.set(k, v);
     }
-    if (window.location.search !== url.search) {
-        window.history[replace ? 'replaceState' : 'pushState']({}, '', url);
+    // 篩選與閱讀位置只附在這筆瀏覽記錄，不加入網址或新增後退步驟。
+    const state = {};
+    if (!isSyllable && currentMode === 'batch' && _batchState?.text) {
+        state.pboc = {
+            mode: 'batch',
+            batch: {
+                text: _batchState.text.length > 300 ? _batchState.text : undefined,
+                selections: Array.from(_batchState.selections.entries()),
+            },
+        };
+    } else if (!isSyllable && getSelectedMode() !== 'batch' && (q || hasActiveFilters())) {
+        state.pboc = {
+            filters: Object.fromEntries(FILTER_GROUPS.map(({ dim }) => [dim, [...activeFilters[dim]]])),
+            mode: currentMode, sort: currentSort, layout: resultLayout, page: currentPage, size: pageSize,
+        };
     }
+    const sameQuery = new URLSearchParams(window.location.search).toString() === url.searchParams.toString();
+    if (sameQuery) window.history.replaceState({ ...window.history.state, pboc: state.pboc }, '');
+    else window.history[replace ? 'replaceState' : 'pushState'](state, '', url);
 }
 
 function pageWindow(page, totalPages) {
@@ -3274,75 +3567,205 @@ function pageWindow(page, totalPages) {
     return Array.from(pages).sort((a, b) => a - b);
 }
 
-function renderSelectControl(className, labelText, options, selectedValue, attr) {
-    return `<label class="${className}">${labelText}<select data-${attr}>${options.map(({ value, label }) =>
+function renderSelectControl(labelText, options, selectedValue, attr) {
+    return `<label class="pagination-select">${labelText}<span class="select-wrap"><select data-${attr}>${options.map(({ value, label }) =>
         `<option value="${escapeHtml(String(value))}"${value === selectedValue ? ' selected' : ''}>${escapeHtml(label)}</option>`
-    ).join('')}</select></label>`;
+    ).join('')}</select></span></label>`;
 }
 
-function createPaginationBar(total, position = 'top', includeOptions = position === 'top') {
+function createPaginationBar(total, position = 'top') {
+    const includeOptions = position === 'top';
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const start = (currentPage - 1) * pageSize + 1;
     const end = Math.min(total, currentPage * pageSize);
     const bar = document.createElement('nav');
     bar.className = `pagination-bar ${position}`;
-    bar.setAttribute('aria-label', '分頁導覽');
+    bar.setAttribute('aria-label', includeOptions ? '結果顯示與分頁' : '頁尾分頁');
 
     const showSize = total > PAGE_SIZE_OPTIONS[0];
-    const showSort = total > 1;
-    const optionsHtml = includeOptions && (showSize || showSort)
-        ? `<div class="pagination-options">${showSize ? renderSelectControl(
-            'pagination-size', '每頁', PAGE_SIZE_OPTIONS.map(s => ({ value: s, label: `${s}條` })), pageSize, 'page-size'
-        ) : ''}${showSort ? renderSelectControl('sort-select', '排序', SORT_OPTIONS, currentSort, 'sort-select') : ''}</div>`
+    const layoutHtml = includeOptions
+        ? `<div class="view-switch result-layout" role="group" aria-label="結果顯示方式">${renderOptionButtons([
+            { val: 'full', label: '詳解', title: '顯示完整字條' },
+            { val: 'compact', label: '簡表', title: '對照讀音，點行展開釋義' },
+        ], resultLayout, 'result-layout')}</div>`
         : '';
+    const optionsHtml = includeOptions ? `<div class="pagination-options">
+        ${showSize ? renderSelectControl('每頁', PAGE_SIZE_OPTIONS.map(s => ({ value: s, label: `${s}條` })), pageSize, 'page-size') : ''}
+        ${renderSelectControl('<span class="sr-only">排序</span>', SORT_OPTIONS, currentSort, 'sort-select')}
+        <button type="button" class="pagination-copy-btn" data-copy-results="tsv" title="複製全部 ${total} 條結果為 TSV（字／擬音／拼音／聲首／諧聲域）">${ICON_COPY}複製列表</button>
+    </div>` : '';
 
     let pagesHtml = '';
     if (totalPages > 1) {
-        const pageBtn = (label, page, disabled = false, active = false, cls = '') =>
-            `<button type="button"${cls ? ` class="${cls}"` : ''}${disabled ? ' disabled' : ''}${active ? ' aria-current="page"' : ` data-page="${page}"`}>${label}</button>`;
+        const pageBtn = (label, page, disabled = false, ariaLabel = '') => {
+            const attrs = page === currentPage ? 'class="is-active" aria-current="page"' : `data-page="${page}"`;
+            return `<button type="button"${ariaLabel ? ` aria-label="${ariaLabel}"` : ''}${disabled ? ' disabled' : ''} ${attrs}>${label}</button>`;
+        };
         let last = 0;
         const nums = pageWindow(currentPage, totalPages).map(page => {
             const gap = page - last > 1 ? '<span class="pagination-ellipsis">…</span>' : '';
             last = page;
-            return gap + pageBtn(String(page), page, false, page === currentPage, page === currentPage ? 'is-active' : '');
+            return gap + pageBtn(String(page), page);
         }).join('');
         pagesHtml = `<div class="pagination-pages">${
-            pageBtn('首頁', 1, currentPage === 1, false, 'page-edge-btn') +
-            pageBtn('上一頁', currentPage - 1, currentPage === 1) +
+            pageBtn('‹ <span class="page-nav-label">上一頁</span>', currentPage - 1, currentPage === 1, '上一頁') +
             nums +
-            pageBtn('下一頁', currentPage + 1, currentPage === totalPages) +
-            pageBtn('末頁', totalPages, currentPage === totalPages, false, 'page-edge-btn')
+            pageBtn('<span class="page-nav-label">下一頁</span> ›', currentPage + 1, currentPage === totalPages, '下一頁')
         }</div>`;
     }
 
     const summary = totalPages > 1
-        ? `共<b>${total}</b>條<span class="pagination-sep" aria-hidden="true">·</span>第<b>${start}–${end}</b>條`
-        : `共<b>${total}</b>條`;
-    bar.innerHTML = `<div class="pagination-summary">${summary}</div>${optionsHtml}${pagesHtml}`;
-    if (!optionsHtml && !pagesHtml) bar.classList.add('is-plain');
+        ? `<b>${start}–${end}</b> / ${total} 條`
+        : `共 <b>${total}</b> 條`;
+    bar.innerHTML = `<div class="result-overview"><span class="pagination-summary">${summary}</span>${layoutHtml}</div>${optionsHtml}${pagesHtml}`;
     if (pagesHtml) bar.classList.add('has-pages');
     return bar;
 }
 
+function renderMeaningPreview(item) {
+    if (currentMode !== 'meaning' || !currentQuery) return '';
+    const pattern = getHighlightMeaningRegex(currentQuery);
+    if (!pattern) return '';
+    for (const text of [item.d?.[0], ...(item.d?.[1] || []), item.n]) {
+        if (!text) continue;
+        const index = text.search(pattern);
+        if (index < 0) continue;
+        // 按碼點截取上下文，避免切斷擴展區漢字。
+        const before = Array.from(text.slice(0, index));
+        const after = Array.from(text.slice(index));
+        const preview = (before.length > 10 ? '…' : '') + before.slice(-10).join('') +
+            after.slice(0, 24).join('') + (after.length > 24 ? '…' : '');
+        return `<small class="reading-preview">${highlightMeaningSearchTerm(preview)}</small>`;
+    }
+    return '';
+}
+
+function renderCopyButton(value, label, variant = 'banner') {
+    if (!value) return '';
+    const text = escapeHtml(value);
+    const showLabel = variant === 'compact';
+    const cls = showLabel ? 'btn-outline copy-btn' : variant === 'syllable' ? 'copy-btn syl-insp-copy-btn' : 'copy-btn';
+    return `<button class="${cls}" type="button" data-copy-text="${text}" title="複製${label} ${text}" aria-label="複製${label}">${ICON_COPY}${showLabel ? `<span>${label}</span>` : ''}</button>`;
+}
+
+function renderEntryLinks(item, compact = false) {
+    const enc = encodeURIComponent(item.z || '');
+    const domain = escapeHtml(item.a);
+    const rhymes = [item.s === 1 && '詩經韻', item.q === 1 && '戰國韻'].filter(Boolean);
+    const zi = enc ? `<a class="${compact ? 'btn-outline' : 'zi-link'}" href="https://zi.tools/zi/${enc}" target="_blank" rel="noopener noreferrer" title="在字統網查閱字源">字統↗</a>` : '';
+    let tags = '';
+    if (domain) tags += `<button class="${compact ? 'btn-outline' : 'tag xiesheng-tag'}" type="button" data-exact-search="${domain}" title="點擊查找同諧聲域字">諧聲域：${domain}</button>`;
+    if (rhymes.length && enc) tags += `<a class="${compact ? 'btn-outline' : 'tag rhyme-tag'}" href="https://suzukish.sakura.ne.jp/search/xianqin/index.php?yunzi=${enc}" target="_blank" rel="noopener noreferrer" title="查閱先秦兩漢韻部資料庫">見${rhymes.join('、')}↗</a>`;
+    return { zi, tags };
+}
+
+function renderCompactMetaActions(item) {
+    const { zi, tags } = renderEntryLinks(item, true);
+    const initial = escapeHtml(item.m);
+    const actions = renderCopyButton(item.y, '擬音', 'compact') + renderCopyButton(item.p, '拼音', 'compact')
+        + (initial ? `<button type="button" class="btn-outline" data-exact-search="${initial}" title="查找同聲首字">聲首：${initial}</button>` : '')
+        + tags + zi;
+    return actions ? `<div class="reading-meta-actions">${actions}</div>` : '';
+}
+
+function renderExtraNotice(className) {
+    return extraLoadFailed
+        ? `<div class="${className} is-failed">釋義與注釋加載失敗<button type="button" class="btn-outline" data-retry-extra="true">重試</button></div>`
+        : `<p class="${className}">正在加載釋義與注釋…</p>`;
+}
+
+function formatMissingChars(chars, separator) {
+    const preview = chars.slice(0, 12).join(separator);
+    return chars.length > 12 ? `${preview}…等${chars.length}字` : preview;
+}
+
+function createReadingList(items, startIndex) {
+    const list = document.createElement('div');
+    list.className = 'reading-list';
+    list.innerHTML = `<div class="reading-columns" aria-hidden="true">
+        <span>字頭</span><span>擬音</span><span>拼音</span><span>聲首</span><span>諧聲域</span>
+    </div>`;
+    items.forEach((item, i) => {
+        const row = document.createElement('details');
+        row.dataset.resultIndex = startIndex + i;
+        const fields = [item.z, item.y, item.p, item.m, item.a].map(v => escapeHtml(v) || '—');
+        row.innerHTML = `<summary class="reading-columns">
+            <strong>${fields[0]}</strong><span><span class="sr-only">擬音</span>${fields[1]}</span>
+            <span><span class="sr-only">拼音</span>${fields[2]}</span>
+            <span><span class="sr-only">聲首</span>${fields[3]}</span>
+            <span><span class="sr-only">諧聲域</span>${fields[4]}</span>
+            ${renderMeaningPreview(item)}
+        </summary>`;
+        // 多達 200 條的簡表只在展開時排版長釋義。
+        const ensureBody = () => {
+            if (!row.open || row.querySelector('.card-body')) return;
+            if (!extraLoaded) {
+                if (!row.querySelector('.reading-loading')) {
+                    row.insertAdjacentHTML('beforeend', renderExtraNotice('reading-loading'));
+                }
+                return;
+            }
+            row.querySelector('.reading-loading')?.remove();
+            const body = document.createElement('div');
+            body.className = 'card-body';
+            body.innerHTML = renderCompactMetaActions(item) + renderItemSectionsHtml(item);
+            row.appendChild(body);
+        };
+        row._ensureBody = ensureBody;
+        row.addEventListener('toggle', ensureBody);
+        list.appendChild(row);
+    });
+    return list;
+}
+
 function createResultIndex(items, startIndex) {
+    const grouped = [];
+    const byChar = new Map();
+    items.forEach((it, i) => {
+        const ch = it.z || '？';
+        const reading = [it.y, it.p].filter(Boolean).join(' / ');
+        let entry = byChar.get(ch);
+        if (!entry) {
+            entry = { ch, firstIdx: startIndex + i, readings: [] };
+            byChar.set(ch, entry);
+            grouped.push(entry);
+        }
+        if (reading) entry.readings.push(reading);
+    });
+    if (grouped.length < 2) return null;
     const nav = document.createElement('nav');
     nav.className = 'result-index';
     nav.setAttribute('aria-label', '本頁字頭索引');
-    nav.innerHTML = `<span class="result-index-label" aria-hidden="true">本頁</span><div class="result-index-list">${items.map((it, i) => {
-        const reading = [it.y, it.p].filter(Boolean).join(' / ');
-        return `<button type="button" class="result-index-btn" data-jump-result="${startIndex + i}" title="${escapeHtml(reading ? `${it.z} ${reading}` : it.z || '')}">${escapeHtml(it.z || '？')}</button>`;
+    nav.innerHTML = `<span class="result-index-label" aria-hidden="true">本頁</span><div class="result-index-list">${grouped.map(g => {
+        const tip = g.readings.length ? `${g.ch} ${g.readings.join('；')}` : g.ch;
+        const countBadge = g.readings.length > 1 ? `<small>${g.readings.length}</small>` : '';
+        return `<button type="button" class="result-index-btn" data-jump-result="${g.firstIdx}" title="${escapeHtml(tip)}">${escapeHtml(g.ch)}${countBadge}</button>`;
     }).join('')}</div>`;
+    const list = nav.querySelector('.result-index-list');
+    if (list) {
+        const syncFade = () => {
+            const maxScroll = list.scrollWidth - list.clientWidth;
+            list.classList.toggle('has-fade-left', list.scrollLeft > 2);
+            list.classList.toggle('has-fade-right', maxScroll > 2 && list.scrollLeft < maxScroll - 2);
+        };
+        list.addEventListener('scroll', syncFade, { passive: true });
+        list.addEventListener('wheel', e => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && list.scrollWidth > list.clientWidth) {
+                const previous = list.scrollLeft;
+                list.scrollLeft += e.deltaY;
+                if (previous !== list.scrollLeft) e.preventDefault();
+            }
+        }, { passive: false });
+        if (typeof ResizeObserver === 'function') new ResizeObserver(syncFade).observe(list);
+        else requestAnimationFrame(syncFade);
+    }
     return nav;
 }
 
 function jumpToResult(index) {
     const card = document.getElementById(`result-${index}`);
     if (!card) return;
-    const sticky = document.querySelector('.search-container');
-    const stickyH = sticky && getComputedStyle(sticky).position === 'sticky' ? sticky.getBoundingClientRect().height : 0;
-    card.style.scrollMarginTop = `${Math.ceil(stickyH) + 10}px`;
-    const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    card.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+    scrollBelowSearch(card);
     card.focus({ preventScroll: true });
     card.classList.remove('is-jump-target');
     void card.offsetWidth;
@@ -3351,73 +3774,52 @@ function jumpToResult(index) {
 }
 
 function renderItemSectionsHtml(item) {
-    let meaningsHtml;
-    let meaningNote = '';
-    if (item.d?.[1]?.length > 0) {
-        meaningNote = item.d[0] ? `<span class="section-note">（${escapeHtml(item.d[0])}）</span>` : '';
-        meaningsHtml = `<ol class="meanings-list">${item.d[1].map((m, i) =>
-            `<li><span class="sense-num">${i + 1}</span><span class="meaning-text">${parseLinks(m, formatRichText)}</span></li>`
-        ).join('')}</ol>`;
-    } else if (!extraLoaded) {
-        meaningsHtml = extraLoadFailed
-            ? `<div class="empty-meaning is-failed"><span>釋義與注釋加載失敗</span><button type="button" class="btn-outline" data-retry-extra="true">重新加載</button></div>`
-            : `<p class="empty-meaning is-loading">正在加載釋義與注釋…</p>`;
-    } else {
-        meaningsHtml = `<p class="empty-meaning">${item.n ? '暫無獨立義項（參見下方注釋）' : '暫無釋義'}</p>`;
-    }
+    const senses = item.d?.[1] || [];
+    const rawLead = item.d?.[0] || '';
+    const leadHtml = rawLead ? `<p class="meaning-lead-note">${parseLinks(rawLead, formatRichText)}</p>` : '';
     const annotationHtml = item.n ? renderAnnotation(item.n) : '';
-    return `
-        <div class="section">
-            <div class="section-header"><span class="section-label">釋義</span>${meaningNote}</div>
-            ${meaningsHtml}
-        </div>
-        ${annotationHtml ? `
-        <div class="section-divider"></div>
-        <div class="section">
+    const listHtml = senses.length ? `<ol class="meanings-list">${senses.map((m, i) =>
+        `<li><span class="sense-num">${i + 1}</span><span class="meaning-text">${parseLinks(m, formatRichText)}</span></li>`
+    ).join('')}</ol>` : '';
+    const sections = [];
+    if (leadHtml || listHtml) sections.push(`<div class="section">${leadHtml}${listHtml}</div>`);
+    if (annotationHtml) {
+        sections.push(`<div class="section">
             <div class="section-header"><span class="section-label">注釋</span></div>
             <div class="text-block">${annotationHtml}</div>
-        </div>` : ''}`;
+        </div>`);
+    }
+    return sections.join('<div class="section-divider"></div>') || '<p class="empty-meaning">暫無釋義與注釋</p>';
 }
 
 function renderResultCard(item, idx, animate = true) {
     const card = document.createElement('div');
     card.className = 'result-card';
     card.lang = document.documentElement.lang;
-    if (animate) card.style.animationDelay = `${Math.min(idx, 10) * 0.06}s`;
+    if (animate) card.style.animationDelay = `${Math.min(idx, 3) * 0.025}s`;
     else card.classList.add('no-anim');
     card.dataset.char = item.z || '';
     card.dataset.phonetic = item.y || '';
     const safeZ = escapeHtml(item.z) || '？';
-    const safeA = escapeHtml(item.a);
-    const safeY = escapeHtml(item.y) || '—';
-    const safeP = escapeHtml(item.p) || '—';
     const safeM = escapeHtml(item.m);
-    const enc = item.z ? encodeURIComponent(item.z) : '';
-    const ziUrl = `https://zi.tools/zi/${enc}`;
-    const rhymeUrl = `https://suzukish.sakura.ne.jp/search/xianqin/index.php?yunzi=${enc}`;
-
-    let tags = '';
-    if (item.a) tags += `<button class="tag xiesheng-tag" type="button" data-exact-search="${safeA}" title="點擊查找同諧聲域字">諧聲域：${safeA}</button>`;
-    if (item.s === 1) tags += `<a class="tag rhyme-tag" href="${rhymeUrl}" target="_blank" rel="noopener noreferrer" title="在先秦兩漢韻部資料庫查閱詩經韻">見詩經韻</a>`;
-    if (item.q === 1) tags += `<a class="tag rhyme-tag" href="${rhymeUrl}" target="_blank" rel="noopener noreferrer" title="在先秦兩漢韻部資料庫查閱戰國韻">見戰國韻</a>`;
+    const { zi, tags } = renderEntryLinks(item);
+    const reading = (value, label, cls) => `
+        <div class="phonetic-row">
+            <span class="phonetic-label">${label}</span>
+            <span class="${cls}">${escapeHtml(value) || '—'}</span>
+            ${renderCopyButton(value, label)}
+        </div>`;
+    const hasBody = Boolean(item.d?.[1]?.length || item.d?.[0] || item.n);
 
     card.innerHTML = `
         <div class="char-banner">
             <div class="char-glyph-wrap">
                 <div class="char-glyph">${safeZ}</div>
-                ${item.z ? `<a class="zi-link" href="${ziUrl}" target="_blank" rel="noopener" title="在字統網查閱字源">字統↗</a>` : ''}
+                ${zi}
             </div>
             <div class="char-phonetics">
-                <div class="phonetic-row">
-                    <span class="phonetic-label">擬音</span>
-                    <span class="phonetic-value">${safeY}</span>
-                    ${item.y ? `<button class="copy-btn" type="button" data-copy-text="${safeY}" title="複製擬音">${ICON_COPY}<span class="btn-label">複製</span></button>` : ''}
-                </div>
-                <div class="phonetic-row">
-                    <span class="phonetic-label">拼音</span>
-                    <span class="pinyin-value">${safeP}</span>
-                    ${item.p ? `<button class="copy-btn" type="button" data-copy-text="${safeP}" title="複製拼音">${ICON_COPY}<span class="btn-label">複製</span></button>` : ''}
-                </div>
+                ${reading(item.y, '擬音', 'phonetic-value')}
+                ${reading(item.p, '拼音', 'pinyin-value')}
                 ${item.m ? `
                 <div class="phonetic-row">
                     <span class="phonetic-label">聲首</span>
@@ -3426,16 +3828,16 @@ function renderResultCard(item, idx, animate = true) {
             </div>
             <div class="char-banner-footer">
                 ${tags ? `<div class="char-tags">${tags}</div>` : ''}
-                <button class="export-btn" type="button" title="導出爲圖片"><svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/><path d="M8 2.5v7.5M5 7l3 3 3-3"/></svg><span class="btn-label">導出</span></button>
+                <button class="export-btn" type="button" title="導出爲圖片" aria-label="導出爲圖片">${EXPORT_BUTTON_CONTENT}</button>
             </div>
         </div>
-        <div class="card-body">${renderItemSectionsHtml(item)}</div>`;
+        ${extraLoaded && (hasBody || currentResults.length === 1) ? `<div class="card-body${hasBody ? '' : ' is-empty'}">${renderItemSectionsHtml(item)}</div>` : ''}`;
     return card;
 }
 
 function announceResults(text) {
     const el = $('resultsStatus');
-    if (el) el.textContent = text;
+    if (el && el.textContent !== text) el.textContent = text;
 }
 
 function renderPaginatedResults(...args) {
@@ -3457,18 +3859,25 @@ function renderPaginatedResultsInner(updateUrl = true, shouldScroll = false, { r
     }
 
     if (!currentResults.length) {
-        const queryTitle = currentQuery ? `未找到“${escapeHtml(currentQuery)}”的相關條目` : '未找到符合當前音韻篩選條件的條目';
-        const subHint = currentQuery && CJK_RE.test(currentQuery)
-            ? '本表按傳世繁體字頭收錄，若輸入簡體字請改用對應繁體重試；亦可切換搜索模式或放寬篩選條件'
-            : '可嘗試調整關鍵字、切換搜索模式或放寬音韻篩選條件';
+        const queryTitle = currentQuery ? `未找到「${escapeHtml(clipText(currentQuery, 28))}」` : '沒有符合條件的字頭';
+        const subHint = hasActiveFilters() ? '試著移除部分音韻條件。'
+            : currentMode === 'meaning' && /\s/.test(currentQuery) ? '每個關鍵詞都需命中，可減少關鍵詞再試。'
+            : currentMode === 'exact' ? '精確模式需完整匹配單個字頭、擬音、拼音、聲首或諧聲域。'
+            : currentMode === 'regex' ? '正則模式匹配字頭、擬音、拼音或諧聲域，可點上方符號快捷輸入。'
+            : CJK_RE.test(currentQuery) ? '請試用繁體字或其他異體字。'
+            : '請檢查拼寫，或縮短查詢詞。';
         const retryModes = !currentQuery ? []
             : currentMode === 'meaning' ? ['default']
                 : [currentMode !== 'default' && 'default', CJK_RE.test(currentQuery) && 'meaning'].filter(Boolean);
-        const retryLabels = { default: '改用默認模式查字頭', meaning: '在釋義與注釋中反查' };
+        const retryLabels = { default: '默認查詢', meaning: '釋義反查' };
+        const modeDef = MODE_DEFAULTS[currentMode];
+        const sampleBtnHtml = modeDef && !hasActiveFilters() && currentQuery !== modeDef.text
+            ? `<button type="button" class="btn-outline" data-apply-sample="${escapeHtml(currentMode)}">試試示例「${escapeHtml(clipText(modeDef.text, 12))}」</button>`
+            : '';
         const actionsHtml = retryModes.map(m =>
             `<button type="button" class="btn-outline" data-retry-mode="${m}">${retryLabels[m]}</button>`
-        ).join('') + (hasActiveFilters()
-            ? `<button type="button" class="btn-outline is-danger" data-clear-all-filters="true">清除音韻篩選條件 (${getActiveFilterCount()})</button>`
+        ).join('') + sampleBtnHtml + (hasActiveFilters()
+            ? `<button type="button" class="btn-outline is-danger" data-clear-all-filters="true">清除篩選</button>`
             : '');
         resultsDiv.innerHTML = `<div class="no-result"><p class="no-result-title">${queryTitle}</p><p class="no-result-hint">${subHint}</p>${actionsHtml ? `<div class="no-result-actions">${actionsHtml}</div>` : ''}</div>`;
         announceResults(currentQuery ? `未找到“${currentQuery}”的相關條目` : '未找到符合當前音韻篩選條件的條目');
@@ -3482,26 +3891,60 @@ function renderPaginatedResultsInner(updateUrl = true, shouldScroll = false, { r
     const startIndex = (currentPage - 1) * pageSize;
     const displayResults = sortedResults.slice(startIndex, startIndex + pageSize);
 
-    resultsDiv.appendChild(createPaginationBar(sortedResults.length, 'top'));
-    if (displayResults.length >= RESULT_INDEX_MIN) resultsDiv.appendChild(createResultIndex(displayResults, startIndex));
-    const fragment = document.createDocumentFragment();
-    displayResults.forEach((item, idx) => {
-        const card = renderResultCard(item, idx, animate);
-        card.id = `result-${startIndex + idx}`;
-        card.tabIndex = -1;
-        fragment.appendChild(card);
-    });
-    resultsDiv.appendChild(fragment);
+    const multiple = sortedResults.length > 1;
+    if (multiple) resultsDiv.appendChild(createPaginationBar(sortedResults.length));
+    if (currentMode === 'default' && !hasActiveFilters() && currentQuery && sortedResults.length >= 200) {
+        resultsDiv.insertAdjacentHTML('beforeend',
+            '<p class="broad-search-hint"><span>結果較多，可改用</span><button type="button" class="btn-outline" data-retry-mode="exact">精確查詢</button><button type="button" class="btn-outline" data-retry-mode="regex">正則查詢</button><button type="button" class="btn-outline" data-open-filter="true">音韻篩選</button><span>縮小範圍</span></p>');
+    }
+    if (currentMissingChars.length) {
+        const preview = formatMissingChars(currentMissingChars, '、');
+        resultsDiv.insertAdjacentHTML('beforeend',
+            `<p class="missing-chars-notice"><span>未收錄：<strong>${escapeHtml(preview)}</strong></span><span class="missing-chars-hint">本表按傳世繁體字頭收錄</span></p>`);
+    }
+    if (!extraLoaded) resultsDiv.insertAdjacentHTML('beforeend', renderExtraNotice('extra-notice'));
+    if (multiple && resultLayout === 'compact') {
+        resultsDiv.appendChild(createReadingList(displayResults, startIndex));
+    } else {
+        if (displayResults.length >= RESULT_INDEX_MIN) {
+            const index = createResultIndex(displayResults, startIndex);
+            if (index) resultsDiv.appendChild(index);
+        }
+        const fragment = document.createDocumentFragment();
+        displayResults.forEach((item, idx) => {
+            const card = renderResultCard(item, idx, animate);
+            card.id = `result-${startIndex + idx}`;
+            card.tabIndex = -1;
+            fragment.appendChild(card);
+        });
+        resultsDiv.appendChild(fragment);
+    }
 
     if (sortedResults.length > pageSize) {
-        resultsDiv.appendChild(createPaginationBar(sortedResults.length, 'bottom', false));
+        resultsDiv.appendChild(createPaginationBar(sortedResults.length, 'bottom'));
     }
 
-    announceResults(`找到${sortedResults.length}條，顯示第${startIndex + 1}–${startIndex + displayResults.length}條，第${currentPage}頁，共${totalPages}頁`);
+    announceResults(totalPages > 1 ? `共${sortedResults.length}條，第${currentPage}頁，共${totalPages}頁` : `找到${sortedResults.length}條`);
     if (updateUrl) updateSearchUrl({ replace: replaceUrl });
-    if (shouldScroll) {
-        document.querySelector('.search-container')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    if (shouldScroll) scrollToResults();
+}
+
+// 正則符號列、篩選條件與安全區會改變吸頂欄的實際遮擋高度。
+function scrollBelowSearch(target, behavior = motionBehavior()) {
+    const search = document.querySelector('.search-container');
+    const style = getComputedStyle(search);
+    const offset = style.position === 'sticky' ? search.offsetHeight + (parseFloat(style.top) || 0) : 0;
+    target.style.scrollMarginTop = `${offset + 8}px`;
+    target.scrollIntoView({ behavior, block: 'start' });
+}
+
+function scrollToResults() {
+    scrollBelowSearch($('results'));
+}
+
+function refreshResultView(focusSelector, shouldScroll = false) {
+    renderPaginatedResults(true, shouldScroll, { animate: false, replaceUrl: true });
+    document.querySelector(focusSelector)?.focus({ preventScroll: true });
 }
 
 function goToPage(page) {
@@ -3509,22 +3952,21 @@ function goToPage(page) {
     const nextPage = Math.min(Math.max(1, parseInt(page, 10) || 1), totalPages);
     if (nextPage === currentPage) return;
     currentPage = nextPage;
-    renderPaginatedResults(false, true, { animate: false });
-    document.querySelector('.pagination-bar.top .pagination-pages button.is-active')?.focus({ preventScroll: true });
+    refreshResultView('.pagination-bar.top .pagination-pages button.is-active', true);
 }
 
 function changePageSize(value) {
     pageSize = normalizePageSize(value);
     writeStorage(PAGE_SIZE_STORAGE_KEY, String(pageSize));
     currentPage = 1;
-    renderPaginatedResults(false, true, { animate: false });
+    refreshResultView('[data-page-size]');
 }
 
 function changeSort(value) {
     if (currentSort === value) return;
     currentSort = value;
     currentPage = 1;
-    renderPaginatedResults(false, false, { animate: false });
+    refreshResultView('[data-sort-select]');
 }
 
 function finishSearchResults(results, { query, mode, updateUrl, replaceUrl, recordHistory, animate }) {
@@ -3538,10 +3980,9 @@ function finishSearchResults(results, { query, mode, updateUrl, replaceUrl, reco
     renderPaginatedResults(updateUrl, false, { replaceUrl, animate });
 }
 
-function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = false, animate = true, keepPage = false } = {}) {
+function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = false, animate = true, keepPage = false, userTriggered = false, query = getSearchInputValue().trim() } = {}) {
     activePageView = 'dict';
     const mode = getSelectedMode();
-    const query = getSearchInputValue().trim();
     syncClearButton();
     currentMode = mode;
     if (!keepPage) currentPage = 1;
@@ -3556,45 +3997,39 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
     const regexErrorDiv = $('regexError');
     currentQuery = query;
     currentResults = [];
+    currentMissingChars = [];
     syncNavButtons();
 
     resultsDiv.replaceChildren();
     clearRegexError();
 
-    const historySection = $('searchHistory');
-    if (historySection) { historySection.replaceChildren(); historySection.hidden = true; }
+    renderSearchHistory([]);
 
     if (mode === 'batch') {
         renderBatchResults(query);
         if (updateUrl) updateSearchUrl({ replace: replaceUrl });
+        if (userTriggered && NARROW_MQ?.matches) scrollToResults();
         return;
     }
 
     _batchState = null;
     batchActiveRhymeKey = null;
-    const renderPendingExtra = (loadingHtml, failHtml = '') => {
-        if (!extraLoadFailed) ensureExtraLoaded({ silent: false });
-        resultsDiv.innerHTML = `<div class="no-result">${extraLoadFailed ? failHtml : loadingHtml}</div>`;
+    const renderPendingExtra = label => {
+        if (!extraLoadFailed) ensureExtraLoaded({ silent: true });
+        const message = extraLoadFailed ? `${label}加載失敗` : `正在加載${label}…`;
+        const retry = extraLoadFailed ? '<button type="button" class="btn-outline" data-retry-extra="true">重試</button>' : '';
+        resultsDiv.innerHTML = `<div class="no-result"${recordHistory ? ' data-pending-history' : ''}>${message} ${retry}</div>`;
+        announceResults(message);
         if (updateUrl) updateSearchUrl({ replace: replaceUrl });
     };
-    if (activeFilters.att.size > 0 && !extraLoaded) {
-        return renderPendingExtra(
-            '正在加載先秦韻例與釋義數據，請稍候…<br><span>加載完成後將自動顯示篩選結果</span>',
-            '韻例與釋義數據加載失敗，暫無法篩選「先秦韻例」<br><span>請檢查網絡連線後重試，或先移除韻例篩選條件</span><br><button type="button" class="btn-outline is-danger no-result-reset-btn" data-retry-extra="true">重新加載擴展數據</button>'
-        );
-    }
+    if (activeFilters.att.size > 0 && !extraLoaded) return renderPendingExtra('先秦韻例');
 
     const finishOpts = { query, mode, updateUrl, replaceUrl, recordHistory, animate };
     let results = [];
     if (!query && hasFilter) {
         results = dictData.filter(itemMatchesPhonologyFilters);
     } else if (mode === 'meaning') {
-        if (!extraLoaded) {
-            return renderPendingExtra(
-                `正在加載釋義與注釋索引，請稍候…<br><span>加載完成後將自動顯示“${escapeHtml(query)}”的反查結果</span>`,
-                '釋義數據加載失敗，暫無法使用釋義反查<br><span>請檢查網絡連線後重試</span><br><button type="button" class="btn-outline is-danger no-result-reset-btn" data-retry-extra="true">重新加載釋義數據</button>'
-            );
-        }
+        if (!extraLoaded) return renderPendingExtra('釋義與注釋');
         results = searchMeaningItems(parseMeaningTerms(query));
         if (hasFilter) results = results.filter(itemMatchesPhonologyFilters);
     } else {
@@ -3616,12 +4051,7 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
             const exactStr = (query.startsWith('"') && query.endsWith('"')) ? query.slice(1, -1) : query;
             const seen = new Set();
             ALL_INDEX_KEYS.forEach(k => appendUnique(results, seen, exactIndexes[k].get(exactStr)));
-            if (!extraLoaded && !extraLoadFailed) {
-                if (!results.length) {
-                    return renderPendingExtra(`正在加載擴展數據以檢索聲首與釋義，請稍候…<br><span>加載完成後將自動顯示“${escapeHtml(query)}”的精確匹配結果</span>`);
-                }
-                ensureExtraLoaded({ silent: false });
-            }
+            if (!extraLoaded && !results.some(itemMatchesPhonologyFilters)) return renderPendingExtra('聲首索引');
         } else {
             const tokens = query.split(/\s+/).flatMap(p =>
                 (p.match(CJK_TOKEN_RE) || []).flatMap(m => CJK_RE.test(m) ? Array.from(m) : [m])
@@ -3629,34 +4059,50 @@ function searchDict(updateUrl = true, { replaceUrl = false, recordHistory = fals
             if (!tokens.length) tokens.push(query);
 
             const seen = new Set();
+            const missingSet = new Set();
             tokens.forEach(val => {
                 const isHan = CJK_RE.test(val);
                 const valUpper = val.toUpperCase();
                 const valLower = val.toLowerCase();
+                const beforeLen = results.length;
                 BASE_INDEX_KEYS.forEach(k => appendUnique(results, seen, exactIndexes[k].get(val)));
                 if (valUpper !== val) appendUnique(results, seen, exactIndexes.a.get(valUpper));
 
-                if (!isHan && /^[A-Z0-9]+$/.test(valUpper)) {
-                    for (const [domain, items] of exactIndexes.a) {
-                        if (domain.includes(valUpper)) appendUnique(results, seen, items);
-                    }
-                }
                 if (!isHan) {
-                    dictData.forEach(item => {
-                        if (!seen.has(item) && item._lcYP?.includes(valLower)) {
-                            seen.add(item);
-                            results.push(item);
+                    const isDomainQuery = /^[A-Z0-9]+$/.test(valUpper);
+                    const prefixHits = [];
+                    const subHits = [];
+                    if (isDomainQuery) {
+                        for (const [domain, items] of exactIndexes.a) {
+                            if (domain.startsWith(valUpper)) {
+                                for (const it of items) prefixHits.push(it);
+                            } else if (domain.includes(valUpper)) {
+                                for (const it of items) subHits.push(it);
+                            }
                         }
-                    });
+                    }
+                    const pPrefixNeedle = `\0${valLower}`;
+                    for (const item of dictData) {
+                        if (seen.has(item)) continue;
+                        const lc = item._lcYP;
+                        if (!lc || !lc.includes(valLower)) continue;
+                        if (lc.startsWith(valLower) || lc.includes(pPrefixNeedle)) prefixHits.push(item);
+                        else subHits.push(item);
+                    }
+                    appendUnique(results, seen, prefixHits);
+                    appendUnique(results, seen, subHits);
+                } else if (results.length === beforeLen && !exactIndexes.z.has(val)) {
+                    missingSet.add(val);
                 }
             });
+            if (missingSet.size && results.length) currentMissingChars = Array.from(missingSet);
         }
         if (hasFilter) results = results.filter(itemMatchesPhonologyFilters);
     }
 
     finishSearchResults(results, finishOpts);
     if (results.length > 0 && !extraLoaded && !extraLoadFailed) {
-        ensureExtraLoaded({ silent: false });
+        ensureExtraLoaded({ silent: true });
     }
 }
 
@@ -3672,7 +4118,7 @@ function buildSyllableGrid() {
         let cell = cells.get(key);
         if (!cell) {
             cell = {
-                key, tableRow: ph.tableRow, medKey: ph.medKey, initial: ph.initial,
+                tableRow: ph.tableRow, medKey: ph.medKey, initial: ph.initial,
                 items: [], byTone: { 平: [], 上: [], 去: [], 入: [] }, syllables: new Map(),
                 sylByTone: { 平: [], 上: [], 去: [], 入: [] },
             };
@@ -3690,7 +4136,20 @@ function buildSyllableGrid() {
         seenSyl.add(item.y);
     });
 
-    return (syllableGridCache = { cells, totalSyllables: seenSyl.size, htmlCache: new Map(), gen: String(++syllableGridGen) });
+    for (const cell of cells.values()) {
+        cell._searchText = cell.items.map(it =>
+            `${(it.z || '').toLowerCase()}\0${it._lcYP || ''}\0${(it.a || '').toLowerCase()}`
+        ).join('\n');
+    }
+
+    return (syllableGridCache = { cells, totalSyllables: seenSyl.size, views: [] });
+}
+
+function refreshSyllableInspector(slot, noAnim = true) {
+    if (!slot) return;
+    const key = syllableTableState.activeCellKey;
+    const cell = key ? buildSyllableGrid().cells.get(key) : null;
+    updateInspectorSlot(slot, renderSyllableInspector(cell), noAnim);
 }
 
 function renderSyllableInspector(cell) {
@@ -3708,7 +4167,7 @@ function renderSyllableInspector(cell) {
                     <span class="syl-insp-char ${toneCls}">${safeZ}</span>
                     ${it.a ? `<span class="batch-reading-domain">${escapeHtml(it.a)}</span>` : ''}
                 </span>
-                <span class="batch-reading-meaning">${renderBatchReadingMeanings(it, { showRetryBtn: false })}</span>
+                <span class="batch-reading-meaning">${renderBatchReadingMeanings(it)}</span>
             </button>`;
         }).join('');
         return `
@@ -3716,6 +4175,7 @@ function renderSyllableInspector(cell) {
                 <div class="syl-insp-group-header">
                     <span class="syl-insp-tone-badge ${toneCls}">${escapeHtml(sg.tone)}聲</span>
                     <span class="insp-phonetic">${escapeHtml(sg.y)}</span>
+                    ${renderCopyButton(sg.y, '擬音', 'syllable')}
                     <span class="insp-pinyin">${escapeHtml(sg.p)}</span>
                     <span class="syl-insp-count">共${sg.items.length}字</span>
                     <button type="button" class="btn-outline syl-insp-lookup-btn" data-exact-search="${escapeHtml(sg.y)}" title="在字典中查看擬音 ${escapeHtml(sg.y)} 的全部條目">在字典中查看</button>
@@ -3724,20 +4184,15 @@ function renderSyllableInspector(cell) {
             </div>`;
     }).join('');
 
-    const extraStatusBtn = (!extraLoaded && extraLoadFailed)
-        ? `<button type="button" class="btn-outline is-danger" data-retry-extra="true">重試加載釋義</button>`
-        : (!extraLoaded ? `<span class="inspector-sub">正在加載釋義…</span>` : '');
-
     return `
         <div class="inspector-panel">
             <div class="panel-header">
                 <div class="inspector-title">
-                    <span class="panel-badge">音節格</span>
                     <strong class="syl-insp-coords">聲母 <span>${escapeHtml(cell.initial)}-</span><i aria-hidden="true">·</i>介音 <span>${escapeHtml(medDef?.label || '∅')}</span><i aria-hidden="true">·</i>韻基 <span>${escapeHtml(rowDef?.label || cell.tableRow)}</span></strong>
                     <span class="inspector-sub">共${sylGroups.length}小韻、${cell.items.length}條字音</span>
                 </div>
                 <div class="inspector-actions">
-                    ${extraStatusBtn}
+                    ${renderInspectorStatus()}
                     <button type="button" class="btn-outline inspector-close-btn" data-close-syl-inspector="true" title="關閉（Esc）" aria-label="關閉音節格詳情">${ICON_CLOSE}</button>
                 </div>
             </div>
@@ -3756,47 +4211,60 @@ function updateSyllableSubtitle(totalSyllables, stats = null) {
     const q = syllableTableState.search.trim();
     if (q && stats) {
         subtitle.innerHTML = stats.cellCount
-            ? `匹配<b>${stats.cellCount}</b>格、<b>${stats.matchedItemCount}</b>條字音（全表共${totalSyllables}個音節）`
-            : `未匹配到音節（全表共${totalSyllables}個音節）`;
+            ? `匹配 <b>${stats.matchedItemCount}</b> 條字音`
+            : `未匹配到音節`;
     } else if ((syllableTableState.vGroup !== 'all' || syllableTableState.medial !== 'all') && stats) {
-        subtitle.innerHTML = `當前顯示<b>${stats.cellCount}</b>格、<b>${stats.syllableCount}</b>個音節、<b>${stats.itemCount}</b>條字音（全表共${totalSyllables}個音節）`;
+        subtitle.innerHTML = `<b>${stats.syllableCount}</b> 個音節、<b>${stats.itemCount}</b> 條字音`;
     } else {
         subtitle.innerHTML = `共<b>${totalSyllables}</b>個音節、<b>${dictData.length}</b>條字音`;
     }
 }
 
-function buildSyllableGridHtml(cells) {
-    const { vGroup, medial, displayMode, search, hideEmpty } = syllableTableState;
-    const q = search.trim().toLowerCase();
+function syllableItemMatches(it, q) {
+    if (!q) return false;
+    return Boolean(it._lcYP?.includes(q) || it.z?.toLowerCase().includes(q) || it.a?.toLowerCase().includes(q));
+}
+
+function renderSyllableCellInner(cell, displayMode, q = '') {
+    return TONE_LIST.map(([tone, cls]) => {
+        if (displayMode === 'ipa') {
+            const groups = cell.sylByTone[tone];
+            if (!groups.length) return '';
+            return `<div>${groups.map(sg => {
+                const hit = Boolean(q && sg.items.some(it => syllableItemMatches(it, q)));
+                return `<span class="syl-ipa-pill ${cls}${hit ? ' is-hit' : ''}">${escapeHtml(sg.y)}<small>(${sg.items.length})</small></span>`;
+            }).join('')}</div>`;
+        }
+        const list = cell.byTone[tone];
+        if (!list.length) return '';
+        const chars = list.map(it => {
+            const ch = escapeHtml(it.z);
+            return (q && syllableItemMatches(it, q)) ? `<mark class="syl-hit">${ch}</mark>` : ch;
+        }).join('');
+        return `<div class="syl-tone-span ${cls}" title="${tone}聲（${escapeHtml(list[0]?.y || '')}）">${chars}</div>`;
+    }).join('');
+}
+
+function buildSyllableGridHtml(cells, searchOverride = syllableTableState.search) {
+    const { vGroup, medial, displayMode, hideEmpty } = syllableTableState;
+    const q = searchOverride.trim().toLowerCase();
 
     const filteredRows = SYLLABLE_RHYME_ROWS.filter(r => vGroup === 'all' || r.vGroup === vGroup);
     const filteredMeds = MEDIAL_DEFS.filter(m => medial === 'all' || m.key === medial);
-    const itemMatchesQ = it => Boolean(
-        it._lcYP?.includes(q) || it.z?.toLowerCase().includes(q) || it.a?.toLowerCase().includes(q)
-    );
-    const matchCache = new Map();
-    const cellMatchesSearch = cell => {
-        if (!q) return true;
-        let hit = matchCache.get(cell);
-        if (hit === undefined) {
-            hit = cell.items.some(itemMatchesQ);
-            matchCache.set(cell, hit);
-        }
-        return hit;
-    };
+    const cellMatchesSearch = cell => !q || cell._searchText.includes(q);
 
     const activeSubRows = [];
     const activeInitialSet = new Set();
     filteredRows.forEach(r => {
         const medRows = filteredMeds.filter(m => {
             let hasAny = false;
-            CANONICAL_INITIALS.forEach(init => {
+            for (const init of INITIAL_TO_GROUP.keys()) {
                 const cell = cells.get(`${r.key}|${m.key}|${init}`);
                 if (cell && cellMatchesSearch(cell)) {
                     hasAny = true;
                     activeInitialSet.add(init);
                 }
-            });
+            }
             return hasAny || !hideEmpty;
         });
         if (medRows.length) activeSubRows.push({ rowDef: r, medRows });
@@ -3808,30 +4276,13 @@ function buildSyllableGridHtml(cells) {
     })).filter(g => g.visibleInitials.length > 0);
     const visibleInitials = visibleGroups.flatMap(g => g.visibleInitials);
 
-    const renderCellInner = cell => TONE_LIST.map(([tone, cls]) => {
-        if (displayMode === 'ipa') {
-            const groups = cell.sylByTone[tone];
-            if (!groups.length) return '';
-            return `<div>${groups.map(sg => {
-                const hit = q && sg.items.some(itemMatchesQ);
-                return `<span class="syl-ipa-pill ${cls}${hit ? ' is-hit' : ''}">${escapeHtml(sg.y)}<small>(${sg.items.length})</small></span>`;
-            }).join('')}</div>`;
-        }
-        const list = cell.byTone[tone];
-        if (!list.length) return '';
-        const chars = list.map(it => {
-            const ch = escapeHtml(it.z);
-            return (q && itemMatchesQ(it)) ? `<mark class="syl-hit">${ch}</mark>` : ch;
-        }).join('');
-        return `<div class="syl-tone-span ${cls}" title="${tone}聲（${escapeHtml(list[0]?.y || '')}）">${chars}</div>`;
-    }).join('');
-
     let cellCount = 0;
     let syllableCount = 0;
     let itemCount = 0;
     let matchedItemCount = 0;
-    let tbodyHtml = '';
+    const groupsHtml = [];
     activeSubRows.forEach(({ rowDef, medRows }) => {
+        let groupHtml = '';
         medRows.forEach((medDef, mIdx) => {
             const leadCell = mIdx === 0
                 ? `<th scope="rowgroup" class="syl-row-rime" rowspan="${medRows.length}">
@@ -3850,21 +4301,26 @@ function buildSyllableGridHtml(cells) {
                 itemCount += cell.items.length;
                 if (q) {
                     for (const it of cell.items) {
-                        if (itemMatchesQ(it)) matchedItemCount++;
+                        if (syllableItemMatches(it, q)) matchedItemCount++;
                     }
                 }
-                return `<td class="syl-cell" data-syl-cell="${escapeHtml(cellKey)}" tabindex="0" role="button" aria-pressed="${cellKey === syllableTableState.activeCellKey}" title="點擊查看${escapeHtml(init)}-${escapeHtml(medDef.code)}${escapeHtml(rowDef.label)}的小韻與釋義">${renderCellInner(cell)}</td>`;
+                return `<td class="syl-cell" data-syl-cell="${escapeHtml(cellKey)}" tabindex="-1" role="button" aria-pressed="false" title="點擊查看${escapeHtml(init)}-${escapeHtml(medDef.code)}${escapeHtml(rowDef.label)}的小韻與釋義">${renderSyllableCellInner(cell, displayMode, q)}</td>`;
             }).join('');
 
-            tbodyHtml += `<tr class="syl-tr${mIdx === 0 ? ' is-group-start' : ''}">${leadCell}${medCell}${dataCells}</tr>`;
+            groupHtml += `<tr class="syl-tr${mIdx === 0 ? ' is-group-start' : ''}">${leadCell}${medCell}${dataCells}</tr>`;
         });
+        groupsHtml.push(groupHtml);
     });
 
     const stats = { cellCount, syllableCount, itemCount, matchedItemCount };
-    if (!visibleInitials.length || !tbodyHtml) {
-        return { html: '<div class="no-result">當前篩選條件下無匹配音節</div>', stats };
+    if (!visibleInitials.length || !groupsHtml.length) {
+        return {
+            html: '<div class="no-result"><p class="no-result-title">可調整元音、介音或定位詞。</p><div class="no-result-actions"><button type="button" class="btn-outline" data-reset-syl-filters="true">重置篩選</button></div></div>',
+            stats,
+        };
     }
 
+    const firstRows = groupsHtml.splice(0, SYL_GROUPS_PER_FRAME).join('');
     const groupHeadersHtml = visibleGroups.map(g => `<th colspan="${g.visibleInitials.length}" data-syl-group-head="${escapeHtml(g.key)}"><span class="syl-group-label">${escapeHtml(g.label)}</span></th>`).join('');
     const initHeadersHtml = visibleInitials.map(init => `<th scope="col">${escapeHtml(init)}-</th>`).join('');
     const jumpBarHtml = visibleGroups.length > 1 ? `
@@ -3873,7 +4329,6 @@ function buildSyllableGridHtml(cells) {
             <div class="syl-jump-btns">${visibleGroups.map(g =>
                 `<button type="button" class="syl-jump-btn" data-syl-jump="${escapeHtml(g.key)}">${escapeHtml(g.label)}</button>`
             ).join('')}</div>
-            <span class="syl-scroll-hint">⇄ 左右滑動查看聲母</span>
         </div>` : '';
     return {
         html: `
@@ -3888,9 +4343,10 @@ function buildSyllableGridHtml(cells) {
                     </tr>
                     <tr>${initHeadersHtml}</tr>
                 </thead>
-                <tbody>${tbodyHtml}</tbody>
+                <tbody>${firstRows}</tbody>
             </table>
         </div>`,
+        pendingRows: groupsHtml,
         stats,
     };
 }
@@ -3902,7 +4358,7 @@ function getSyllableStickyLeft(wrap) {
 
 function jumpToSyllableGroup(groupKey) {
     if (!groupKey) return;
-    const view = $('syllableGridSlot')?.querySelector('.syl-grid-view:not(.is-cached)');
+    const view = activeSyllableView();
     const wrap = view?.querySelector('.syllable-grid-wrap');
     const th = wrap?.querySelector(`th[data-syl-group-head="${CSS.escape(groupKey)}"]`);
     if (!wrap || !th) return;
@@ -3910,90 +4366,164 @@ function jumpToSyllableGroup(groupKey) {
         0,
         wrap.scrollLeft + (th.getBoundingClientRect().left - wrap.getBoundingClientRect().left) - getSyllableStickyLeft(wrap)
     );
-    wrap.scrollTo({ left: targetLeft, behavior: 'smooth' });
+    wrap.scrollTo({ left: targetLeft, behavior: motionBehavior() });
 }
 
-function markActiveSyllableCell(root) {
-    const view = root?.classList.contains('syl-grid-view') ? root : root?.querySelector('.syl-grid-view:not(.is-cached)');
+function activeSyllableView() {
+    return syllableGridCache?.views[0]?.element;
+}
+
+function markActiveSyllableCell() {
+    const view = activeSyllableView();
     if (!view) return;
-    view.querySelectorAll('.syl-cell.is-active').forEach(el => {
-        el.classList.remove('is-active');
-        el.setAttribute('aria-pressed', 'false');
-    });
+    const prev = view.querySelector('.syl-cell.is-active');
     const key = syllableTableState.activeCellKey;
-    if (key) {
-        const cell = view.querySelector(`.syl-cell[data-syl-cell="${CSS.escape(key)}"]`);
-        if (cell) {
-            cell.classList.add('is-active');
-            cell.setAttribute('aria-pressed', 'true');
+    const cell = key && view.querySelector(`[data-syl-cell="${CSS.escape(key)}"]`);
+    setPressed(prev, false);
+    setPressed(cell, true);
+
+    // 整張表僅一格進入 Tab 順序，關閉詳情後仍可從原格繼續。
+    const tab = view.querySelector('.syl-cell[tabindex="0"]');
+    const target = cell || prev || tab || view.querySelector('[data-syl-cell]');
+    if (tab && tab !== target) tab.tabIndex = -1;
+    if (target) target.tabIndex = 0;
+}
+
+function scrollSyllableWrapToFirstHit(wrap) {
+    if (!wrap) return false;
+    const hit = wrap.querySelector('.syl-hit, .syl-ipa-pill.is-hit')?.closest('.syl-cell');
+    if (!hit) return false;
+    const bounds = wrap.getBoundingClientRect();
+    const rect = hit.getBoundingClientRect();
+    const headH = wrap.querySelector('thead')?.offsetHeight || 56;
+    const stickyLeft = getSyllableStickyLeft(wrap);
+    wrap.scrollTop += rect.top - bounds.top - headH - 12;
+    wrap.scrollLeft += rect.left - bounds.left - stickyLeft - 12;
+    return true;
+}
+
+function clearSyllableInPlaceHighlights(view, cells) {
+    if (!view?.highlightedCells?.size) return;
+    for (const td of view.highlightedCells) {
+        const cell = cells.get(td.dataset.sylCell);
+        if (cell) td.innerHTML = renderSyllableCellInner(cell, view.displayMode, '');
+    }
+    view.highlightedCells.clear();
+}
+
+function applySyllableSearchInPlace(view, cells, q) {
+    if (view.pendingRows?.length) {
+        view.element.querySelector('tbody')?.insertAdjacentHTML('beforeend', view.pendingRows.splice(0).join(''));
+        delete view.element.dataset.incomplete;
+        view.scheduled = false;
+    }
+    const prevHighlighted = view.highlightedCells || (view.highlightedCells = new Set());
+    const nextHighlighted = new Set();
+    let cellCount = 0;
+    let matchedItemCount = 0;
+    for (const td of view.element.querySelectorAll('.syl-cell[data-syl-cell]')) {
+        const cell = cells.get(td.dataset.sylCell);
+        if (!cell) continue;
+        if (cell._searchText.includes(q)) {
+            cellCount++;
+            for (const it of cell.items) {
+                if (syllableItemMatches(it, q)) matchedItemCount++;
+            }
+            td.innerHTML = renderSyllableCellInner(cell, view.displayMode, q);
+            nextHighlighted.add(td);
+        } else if (prevHighlighted.has(td)) {
+            td.innerHTML = renderSyllableCellInner(cell, view.displayMode, '');
         }
     }
+    view.highlightedCells = nextHighlighted;
+    return { ...view.stats, cellCount, matchedItemCount };
+}
+
+// 先顯示表頭和首屏。切走時暫停，切回同一張表時接著填，不重建已排好的行。
+function appendSyllableRows(view) {
+    if (!view.pendingRows?.length || view.scheduled) return;
+    view.scheduled = true;
+    view.element.dataset.incomplete = '1';
+    requestAnimationFrame(() => setTimeout(() => {
+        view.scheduled = false;
+        if (activePageView !== 'syllable' || view.element !== activeSyllableView()) return;
+        const rows = view.pendingRows.splice(0, SYL_GROUPS_PER_FRAME);
+        view.element.querySelector('tbody').insertAdjacentHTML('beforeend', rows.join(''));
+        if (syllableTableState.activeCellKey) markActiveSyllableCell();
+        if (view.needsHitScroll && scrollSyllableWrapToFirstHit(view.element.querySelector('.syllable-grid-wrap'))) {
+            view.needsHitScroll = false;
+        }
+        syncSyllableGridPad();
+        if (view.pendingRows.length) appendSyllableRows(view);
+        else delete view.element.dataset.incomplete;
+    }, 0));
 }
 
 function paintSyllableGrid() {
     syllableGridPaintPending = false;
-    const gridSlot = $('syllableGridSlot');
-    if (activePageView !== 'syllable' || !gridSlot || !dictData.length) return;
+    const slot = $('syllableGridSlot');
+    if (!slot || activePageView !== 'syllable' || !dictData.length) return;
 
     const grid = buildSyllableGrid();
-    const hasSearch = Boolean(syllableTableState.search.trim());
-    const key = hasSearch ? '' : syllableGridStateKey();
-    const views = Array.from(gridSlot.children);
-    const prevWrap = views.find(v => !v.classList.contains('is-cached'))?.querySelector('.syllable-grid-wrap');
-    const prevScrollLeft = prevWrap ? prevWrap.scrollLeft : 0;
-    const prevScrollTop = prevWrap ? prevWrap.scrollTop : 0;
+    const q = syllableTableState.search.trim().toLowerCase();
+    const baseKey = syllableGridStateKey();
+    const useInPlace = Boolean(q && !syllableTableState.hideEmpty);
+    const key = (!q || useInPlace) ? baseKey : '';
+    const prev = grid.views[0];
+    const oldWrap = prev?.element.querySelector('.syllable-grid-wrap');
+    const left = savedSyllableScroll?.left ?? oldWrap?.scrollLeft ?? 0;
+    const top = savedSyllableScroll?.top ?? oldWrap?.scrollTop ?? 0;
+    savedSyllableScroll = null;
 
-    let next = key ? views.find(v => v.dataset.sylView === key && v.dataset.gen === grid.gen) : null;
+    let next = key && grid.views.find(view => view.key === key);
     if (!next) {
-        let entry = key ? grid.htmlCache.get(key) : null;
-        if (!entry) {
-            entry = buildSyllableGridHtml(grid.cells);
-            if (key) {
-                if (grid.htmlCache.size >= SYLLABLE_HTML_CACHE_MAX) grid.htmlCache.delete(grid.htmlCache.keys().next().value);
-                grid.htmlCache.set(key, entry);
-            }
-        }
-        next = document.createElement('div');
-        next.className = 'syl-grid-view';
-        next.dataset.sylView = key;
-        next.dataset.gen = grid.gen;
-        next._sylStats = entry.stats;
-        next.innerHTML = entry.html;
-        gridSlot.appendChild(next);
+        const { html, stats, pendingRows } = buildSyllableGridHtml(grid.cells, useInPlace ? '' : syllableTableState.search);
+        const element = document.createElement('div');
+        element.className = 'syl-grid-view';
+        element.innerHTML = html;
+        next = { key, displayMode: syllableTableState.displayMode, element, stats, pendingRows };
     }
-    next.classList.remove('is-cached');
-    next.dataset.used = String(++syllableViewClock);
-
-    Array.from(gridSlot.children)
-        .filter(v => v !== next)
-        .sort((a, b) => (Number(b.dataset.used) || 0) - (Number(a.dataset.used) || 0))
-        .forEach((v, idx) => {
-            const keep = SYLLABLE_VIEW_CACHEABLE && v.dataset.sylView && v.dataset.gen === grid.gen &&
-                idx < SYLLABLE_VIEW_CACHE_MAX - 1;
-            if (keep) v.classList.add('is-cached');
-            else v.remove();
-        });
-
-    updateSyllableSubtitle(grid.totalSyllables, next._sylStats);
-    markActiveSyllableCell(next);
-    const nextWrap = next.querySelector('.syllable-grid-wrap');
-    if (nextWrap) {
-        nextWrap.style.setProperty('--syl-sticky-left', `${getSyllableStickyLeft(nextWrap)}px`);
-        if (hasSearch) {
-            const firstHit = nextWrap.querySelector('.syl-hit, .syl-ipa-pill.is-hit')?.closest('.syl-cell')
-                || nextWrap.querySelector('.syl-cell[data-syl-cell]');
-            if (firstHit) {
-                const wrapRect = nextWrap.getBoundingClientRect();
-                const hitRect = firstHit.getBoundingClientRect();
-                const headH = nextWrap.querySelector('thead')?.offsetHeight || 60;
-                const leftW = getSyllableStickyLeft(nextWrap);
-                nextWrap.scrollTop = Math.max(0, nextWrap.scrollTop + (hitRect.top - wrapRect.top) - headH - 12);
-                nextWrap.scrollLeft = Math.max(0, nextWrap.scrollLeft + (hitRect.left - wrapRect.left) - leftW - 12);
+    // 只保留當前表和上一張非搜尋表，清空搜尋或切回原顯示方式時直接復用。
+    if (next !== prev) {
+        const spare = grid.views.find(view => view !== next && view.key);
+        grid.views = spare ? [next, spare] : [next];
+        for (const child of Array.from(slot.children)) {
+            if (child === spare?.element) {
+                child.classList.add('is-cached');
+                child.setAttribute('aria-hidden', 'true');
+                if ('inert' in child) child.inert = true;
+            } else if (child !== next.element) {
+                child.remove();
             }
-        } else {
-            nextWrap.scrollLeft = prevScrollLeft;
-            nextWrap.scrollTop = prevScrollTop;
         }
+        next.element.classList.remove('is-cached');
+        next.element.removeAttribute('aria-hidden');
+        if ('inert' in next.element) next.element.inert = false;
+        if (!next.element.isConnected) slot.appendChild(next.element);
+    }
+
+    let displayStats = next.stats;
+    if (useInPlace) {
+        displayStats = applySyllableSearchInPlace(next, grid.cells, q);
+    } else if (!q) {
+        clearSyllableInPlaceHighlights(next, grid.cells);
+    }
+    next.needsHitScroll = false;
+
+    updateSyllableSubtitle(grid.totalSyllables, displayStats);
+    markActiveSyllableCell();
+    appendSyllableRows(next);
+    const wrap = next.element.querySelector('.syllable-grid-wrap');
+    if (!wrap) return;
+    const stickyLeft = getSyllableStickyLeft(wrap);
+    wrap.style.setProperty('--syl-sticky-left', `${stickyLeft}px`);
+    syncSyllableGridPad();
+    if (q) {
+        if (!scrollSyllableWrapToFirstHit(wrap) && next.pendingRows?.length) {
+            next.needsHitScroll = true;
+        }
+    } else {
+        wrap.scrollTo(left, top);
     }
 }
 
@@ -4003,28 +4533,28 @@ function scheduleSyllableGridPaint() {
     requestAnimationFrame(() => setTimeout(paintSyllableGrid, 0));
 }
 
-function renderSyllableTable() {
-    const resultsDiv = $('results');
-    if (!resultsDiv) return;
+function renderSyllableTable({ immediate = false } = {}) {
+    const sylView = $('syllableView');
+    if (!sylView) return;
 
     if (!dictData.length) {
-        resultsDiv.innerHTML = '<div class="no-result">正在加載音節表數據…</div>';
+        sylView.innerHTML = '<div class="no-result">正在加載音節表數據…</div>';
         return;
     }
 
-    const { cells, totalSyllables } = buildSyllableGrid();
-    const { vGroup, medial, displayMode, search, hideEmpty, activeCellKey } = syllableTableState;
+    const { totalSyllables } = buildSyllableGrid();
+    const { vGroup, medial, displayMode, search, hideEmpty } = syllableTableState;
 
-    if (!resultsDiv.querySelector('.syllable-table-container')) {
-        resultsDiv.innerHTML = `
+    if (!sylView.querySelector('.syllable-table-container')) {
+        sylView.innerHTML = `
             <div class="syllable-table-container">
                 <div class="syllable-header-card">
                     <div class="panel-header syllable-header-top">
                         <div class="syllable-heading">
-                            <button type="button" class="btn-outline syllable-return-btn" data-return-to-search="true" title="返回字典查詢" aria-label="返回字典查詢">${ICON_BACK}<span class="btn-label">返回</span></button>
+                            <button type="button" class="btn-outline syllable-return-btn" data-return-to-search="true" title="返回字典查詢" aria-label="返回字典查詢">${ICON_BACK}</button>
                             <div>
                                 <h2 class="syllable-title">音節表</h2>
-                                <p class="syllable-subtitle"></p>
+                                <p class="syllable-subtitle" role="status"></p>
                             </div>
                         </div>
                         <div class="syllable-legend">
@@ -4035,42 +4565,45 @@ function renderSyllableTable() {
                         </div>
                     </div>
                     <div class="syllable-controls">
-                        <div class="view-switch">${renderOptionButtons(SYL_VGROUP_OPTIONS, vGroup, 'syl-vgroup')}</div>
-                        <div class="view-switch">${renderOptionButtons(SYL_MED_OPTIONS, medial, 'syl-med')}</div>
-                        <div class="syllable-controls-right">
-                            <div class="view-switch">${renderOptionButtons([
-                                { val: 'char', label: '漢字視圖' },
-                                { val: 'ipa',  label: '擬音+字數' },
+                        <div class="syllable-switches">
+                            <div class="view-switch" role="group" aria-label="主元音">${renderOptionButtons(SYL_VGROUP_OPTIONS, vGroup, 'syl-vgroup')}</div>
+                            <button type="button" class="btn-outline syl-toggle-empty-btn" data-syl-empty="true">隱藏空行列</button>
+                            <div class="view-switch" role="group" aria-label="介音">${renderOptionButtons(SYL_MED_OPTIONS, medial, 'syl-med')}</div>
+                            <div class="view-switch" role="group" aria-label="顯示方式">${renderOptionButtons([
+                                { val: 'char', label: '漢字' },
+                                { val: 'ipa',  label: '擬音與字數' },
                             ], displayMode, 'syl-mode')}</div>
-                            <button type="button" class="btn-outline syl-toggle-empty-btn" data-syl-empty="true">僅顯示有字行列</button>
+                        </div>
+                        <div class="syl-search-wrap">
                             <input type="search" id="syllableSearchInput" class="syl-search-input"
-                                   placeholder="表內定位漢字/擬音/拼音/諧聲域…" value="${escapeHtml(search)}">
+                                   placeholder="查字頭、擬音、拼音或諧聲域" aria-label="表內定位" value="${escapeHtml(search)}">
+                            <button type="button" id="syllableSearchClear" class="syl-search-clear" data-clear-syl-search="true" title="清空表內定位（Esc）" aria-label="清空表內定位"${search ? '' : ' hidden'}>${ICON_CLOSE}</button>
                         </div>
                     </div>
                 </div>
-                <div id="syllableInspectorSlot"></div>
                 <div id="syllableGridSlot"><div class="no-result">正在排版音節表…</div></div>
+                <div id="syllableInspectorSlot" class="inspector-drawer" hidden></div>
             </div>`;
     }
 
-    const container = resultsDiv.querySelector('.syllable-table-container');
+    const container = sylView.querySelector('.syllable-table-container');
     if (!search.trim() && vGroup === 'all' && medial === 'all') {
         updateSyllableSubtitle(totalSyllables);
     }
-    for (const [attr, key, activeVal] of [['syl-vgroup', 'sylVgroup', vGroup], ['syl-med', 'sylMed', medial], ['syl-mode', 'sylMode', displayMode]]) {
-        container.querySelectorAll(`[data-${attr}]`).forEach(btn => {
-            btn.classList.toggle('is-active', btn.dataset[key] === activeVal);
-        });
-    }
-    container.querySelector('[data-syl-empty]')?.classList.toggle('is-active', hideEmpty);
+    syncOptionButtons(container, 'syl-vgroup', vGroup);
+    syncOptionButtons(container, 'syl-med', medial);
+    syncOptionButtons(container, 'syl-mode', displayMode);
+    setPressed(container.querySelector('[data-syl-empty]'), hideEmpty);
     const searchEl = $('syllableSearchInput');
     if (searchEl && document.activeElement !== searchEl && searchEl.value !== search) {
         searchEl.value = search;
     }
+    const clearEl = $('syllableSearchClear');
+    if (clearEl) clearEl.hidden = !((searchEl ? searchEl.value : search).length);
 
-    const inspSlot = $('syllableInspectorSlot');
-    if (inspSlot) inspSlot.innerHTML = renderSyllableInspector(activeCellKey ? cells.get(activeCellKey) : null);
-    scheduleSyllableGridPaint();
+    refreshSyllableInspector($('syllableInspectorSlot'));
+    if (immediate) paintSyllableGrid();
+    else scheduleSyllableGridPaint();
 }
 
 function buildBatchState(text) {
@@ -4081,12 +4614,12 @@ function buildBatchState(text) {
         if (CJK_RE.test(ch)) {
             const occIdx = rows.length;
             rows.push({ occIdx, char: ch, items: exactIndexes.z.get(ch) || [] });
-            tokens.push({ type: 'char', occIdx, char: ch });
+            tokens.push({ type: 'char', occIdx });
         } else {
             tokens.push({ type: 'punct', raw: ch });
         }
     });
-    return { text, totalInputLen: allChars.length, tokens, rows, selections: new Map(), activeOcc: null, rhymeAnalysis: null };
+    return { text, totalInputLen: allChars.length, tokens, rows, selections: new Map(), activeOcc: null, lastOcc: null, rhymeAnalysis: null };
 }
 
 function findTopLevelPeriods(text) {
@@ -4182,7 +4715,14 @@ function extractSenseGloss(rawSense) {
     return extractSingleSenseGloss(s);
 }
 
-function renderBatchReadingMeanings(it, { showRetryBtn = true } = {}) {
+function renderInspectorStatus() {
+    if (extraLoaded) return '';
+    return extraLoadFailed
+        ? '<button type="button" class="btn-outline is-danger" data-retry-extra="true">重試加載釋義</button>'
+        : '<span class="inspector-sub">正在加載釋義…</span>';
+}
+
+function renderBatchReadingMeanings(it) {
     const plainOpts = { highlight: false, linkBraces: false };
     const senses = it.d?.[1] || [];
     const meta = it.d?.[0] ? `<span class="batch-sense-meta">（${formatRichText(it.d[0], plainOpts)}）</span>` : '';
@@ -4205,14 +4745,7 @@ function renderBatchReadingMeanings(it, { showRetryBtn = true } = {}) {
             return `<span class="batch-note-tag">[注]</span><span>${formatRichText(clipped, plainOpts)}</span>`;
         }
     }
-    if (!extraLoaded) {
-        if (extraLoadFailed) {
-            return showRetryBtn
-                ? `<span class="batch-sense-empty is-failed">釋義加載失敗 <button type="button" class="btn-outline" data-retry-extra="true">重試</button></span>`
-                : `<span class="batch-sense-empty is-failed">釋義加載失敗</span>`;
-        }
-        return `<span class="batch-sense-empty">正在加載釋義…</span>`;
-    }
+    if (!extraLoaded) return '';
     return `<span class="batch-sense-empty">暫無釋義</span>`;
 }
 
@@ -4222,33 +4755,53 @@ function renderBatchInspector(state) {
     if (!row || !row.items.length) return '';
 
     const selectedIdx = state.selections.get(row.occIdx) ?? 0;
+    const isMulti = row.items.length > 1;
     const sameCharCount = state.rows.filter(r => r.char === row.char).length;
     const safeChar = escapeHtml(row.char);
+    const hasPrev = state.rows.slice(0, row.occIdx).some(r => r.items.length > 0);
+    const hasNext = state.rows.slice(row.occIdx + 1).some(r => r.items.length > 0);
+    const polyRows = state.rows.filter(r => r.items.length > 1);
+    const polyPos = isMulti ? polyRows.findIndex(r => r.occIdx === row.occIdx) : -1;
+    const hasPrevPoly = state.rows.slice(0, row.occIdx).some(r => r.items.length > 1);
+    const hasNextPoly = state.rows.slice(row.occIdx + 1).some(r => r.items.length > 1);
 
-    const readingsHtml = row.items.map((it, idx) => `
-        <li class="batch-reading-item${idx === selectedIdx ? ' is-active' : ''}"
-            tabindex="0"
-            data-select-occ="${row.occIdx}" data-select-reading="${idx}">
-            <div class="batch-reading-head">
+    const readingsHtml = row.items.map((it, idx) => {
+        const inner = `
+            <span class="batch-reading-head">
                 <span class="insp-phonetic">${escapeHtml(it.y || '—')}</span>
                 <span class="insp-pinyin">${escapeHtml(it.p || '—')}</span>
                 ${it.a ? `<span class="batch-reading-domain">${escapeHtml(it.a)}</span>` : ''}
-            </div>
-            <div class="batch-reading-meaning">${renderBatchReadingMeanings(it)}</div>
-            ${sameCharCount > 1 && row.items.length > 1 ? `<button type="button" class="btn-outline batch-apply-all-btn" data-select-reading="${idx}" data-select-all-char="${safeChar}" title="將全篇所有“${safeChar}”均設為此讀音">全篇適用</button>` : ''}
-        </li>`).join('');
+            </span>
+            <span class="batch-reading-meaning">${renderBatchReadingMeanings(it)}</span>`;
+        if (!isMulti) {
+            return `<li class="batch-reading-item is-static">${inner}</li>`;
+        }
+        return `
+        <li class="batch-reading-item${idx === selectedIdx ? ' is-active' : ''}">
+            <button type="button" class="batch-reading-select" aria-pressed="${idx === selectedIdx}" data-select-occ="${row.occIdx}" data-select-reading="${idx}">${inner}</button>
+            ${sameCharCount > 1 ? `<button type="button" class="btn-outline batch-apply-all-btn" data-select-occ="${row.occIdx}" data-select-reading="${idx}" data-select-all-char="${safeChar}" title="將全篇所有“${safeChar}”均設為此讀音">全篇適用</button>` : ''}
+        </li>`;
+    }).join('');
 
     const inspBox = buildResizableBoxAttrs('inspector');
+    const subText = isMulti
+        ? `共${row.items.length}音${polyRows.length > 1 ? ` · 多音字 ${polyPos + 1}/${polyRows.length}` : ''}`
+        : '';
     return `
         <div class="inspector-panel is-resizable-box${inspBox.cls}" data-resizable-panel="inspector"${inspBox.style}>
             ${renderResizeHandlesHtml('inspector', { bottomAnchored: true })}
             <div class="panel-header">
                 <div class="inspector-title">
                     <span class="batch-inspector-char">${safeChar}</span>
-                    <span class="inspector-sub">${row.items.length > 1 ? `共${row.items.length}音（點擊可切換此處標音）` : ''}</span>
+                    ${renderInspectorStatus()}
+                    ${subText ? `<span class="inspector-sub">${subText}</span>` : ''}
                 </div>
                 <div class="inspector-actions">
-                    <button type="button" class="btn-outline" data-char-search="${safeChar}">查閱詞條</button>
+                    <button type="button" class="btn-outline insp-nav-btn" data-batch-step="-1" title="上一字（←）"${hasPrev ? '' : ' disabled'}>‹ 上一字</button>
+                    <button type="button" class="btn-outline insp-nav-btn" data-batch-step="1" title="下一字（→）"${hasNext ? '' : ' disabled'}>下一字 ›</button>
+                    ${hasPrevPoly ? `<button type="button" class="btn-outline insp-nav-btn" data-batch-step="-1" data-batch-step-poly="true" title="跳至上一處多音字（Shift+←）">‹ 上一多音</button>` : ''}
+                    ${hasNextPoly ? `<button type="button" class="btn-outline insp-nav-btn" data-batch-step="1" data-batch-step-poly="true" title="跳至下一處多音字（Shift+→）">下一多音 ›</button>` : ''}
+                    <a class="btn-outline" href="?q=${encodeURIComponent(row.char)}" target="_blank" rel="noopener noreferrer" title="在新分頁查閱“${safeChar}”完整詞條">查閱詞條↗</a>
                     <button type="button" class="btn-outline inspector-close-btn" data-close-inspector="true" title="關閉（Esc）" aria-label="關閉讀音面板">${ICON_CLOSE}</button>
                 </div>
             </div>
@@ -4312,7 +4865,7 @@ function analyzeBatchRhymes(state) {
         let bucket = broadBuckets.get(ph.broadRhyme);
         if (!bucket) broadBuckets.set(ph.broadRhyme, (bucket = { key: ph.broadRhyme, rimeBases: new Set(), entries: [] }));
         bucket.rimeBases.add(ph.strictRhyme);
-        bucket.entries.push({ occIdx, char: row.char, item: chosen, ph });
+        bucket.entries.push({ occIdx, char: row.char, item: chosen });
     });
 
     const groups = Array.from(broadBuckets.values())
@@ -4335,15 +4888,17 @@ function renderBatchRhymeSummary(analysis, noAnim = false) {
     if (!analysis) return '';
     const animCls = noAnim ? ' no-anim' : '';
     if (!analysis.groups.length) {
-        return `<div class="batch-rhyme-panel${animCls}"><span class="batch-rhyme-empty">未檢出韻群</span></div>`;
+        return '<p class="batch-rhyme-empty">未檢出韻群</p>';
     }
 
+    const hasAttestation = analysis.groups.some(g => g.entries.some(e => e.item.s === 1 || e.item.q === 1));
     const groupsHtml = analysis.groups.map(g => {
         const isFiltered = batchActiveRhymeKey === g.key;
-        const wordsHtml = g.entries.map(e => {
+        const wordsHtml = g.entries.map((e, idx) => {
             const attest = [e.item.s === 1 ? '詩' : '', e.item.q === 1 ? '戰' : ''].filter(Boolean).join('');
-            return `<span class="rhyme-word-item">${escapeHtml(e.char)}<small>(${escapeHtml(e.item.y)}${attest ? `·${attest}` : ''})</small></span>`;
-        }).join('<span class="rhyme-word-sep">—</span>');
+            const btn = `<button type="button" class="rhyme-word-btn" data-jump-occ="${e.occIdx}" title="定位並查看“${escapeHtml(e.char)}”釋義">${escapeHtml(e.char)}<small>(${escapeHtml(e.item.y)}${attest ? `·${attest}` : ''})</small></button>`;
+            return idx === 0 ? btn : `<span class="rhyme-word-entry"><span class="rhyme-word-sep" aria-hidden="true">—</span>${btn}</span>`;
+        }).join('');
 
         return `
             <div class="rhyme-group-row ${g.colorClass}${isFiltered ? ' is-focused' : ''}" data-rhyme-key="${escapeHtml(g.key)}">
@@ -4360,7 +4915,7 @@ function renderBatchRhymeSummary(analysis, noAnim = false) {
     return `
         <div class="batch-rhyme-panel is-resizable-box${rhymeBox.cls}${animCls}" data-resizable-panel="rhyme"${rhymeBox.style}>
             <div class="panel-header">
-                <span class="batch-rhyme-sub">檢出<b>${analysis.groups.length}</b>組同韻母（“詩/戰”表示先秦韻例）</span>
+                <span class="batch-rhyme-sub">同韻 <b>${analysis.groups.length}</b> 組${hasAttestation ? '（詩、戰表示先秦韻例）' : ''}</span>
                 <button type="button" class="btn-outline is-danger" data-rhyme-group-reset="true"${batchActiveRhymeKey ? '' : ' hidden'}>顯示全部韻群</button>
             </div>
             <div class="batch-rhyme-groups">${groupsHtml}</div>
@@ -4368,14 +4923,8 @@ function renderBatchRhymeSummary(analysis, noAnim = false) {
         </div>`;
 }
 
-function renderBatchPassageLines(state, rhymeAnalysis) {
-    const { rows, tokens, selections, activeOcc } = state;
-    const activeItem = (batchRhymeMode !== 'off' && activeOcc != null)
-        ? getChosenReadingItem(rows[activeOcc], selections)
-        : null;
-    const activeRhyme = activeItem?._ph?.broadRhyme || null;
-    const activeDomain = activeItem?.a || null;
-
+function renderBatchPassageLines(state) {
+    const { rows, tokens, selections, rhymeAnalysis } = state;
     const linesHtml = [];
     let currentLine = '';
     tokens.forEach(tok => {
@@ -4396,19 +4945,14 @@ function renderBatchPassageLines(state, rhymeAnalysis) {
         }
         const chosen = getChosenReadingItem(row, selections);
         const rhymeGroup = rhymeAnalysis?.occToGroup.get(row.occIdx);
-        const isPeer = activeOcc !== row.occIdx;
         const classes = [
             'ruby-char',
             row.items.length > 1 && 'is-polyphone',
             selections.has(row.occIdx) && 'is-custom',
-            activeOcc === row.occIdx && 'is-active',
             rhymeGroup && `is-rhyme ${rhymeGroup.colorClass}`,
-            batchActiveRhymeKey && (!rhymeGroup || rhymeGroup.key !== batchActiveRhymeKey) && 'is-rhyme-dimmed',
-            isPeer && activeRhyme && chosen._ph?.broadRhyme === activeRhyme && 'is-peer-rhyme',
-            isPeer && activeDomain && chosen.a === activeDomain && 'is-peer-domain',
         ].filter(Boolean).join(' ');
         const badgeHtml = rhymeGroup ? `<sup class="rhyme-sup-tag">${escapeHtml(rhymeGroup.tag)}</sup>` : '';
-        currentLine += `<ruby class="${classes}" data-occ-idx="${row.occIdx}" tabindex="0" title="${escapeHtml(formatBatchRubyTitle(row, chosen, rhymeGroup))}">${safeChar}${badgeHtml}<rt>${escapeHtml(chosen[batchRubyField] || '—')}</rt></ruby>`;
+        currentLine += `<ruby class="${classes}" data-occ-idx="${row.occIdx}" tabindex="-1" title="${escapeHtml(formatBatchRubyTitle(row, chosen, rhymeGroup))}">${safeChar}${badgeHtml}<rt>${escapeHtml(chosen[batchRubyField] || '—')}</rt></ruby>`;
     });
     if (currentLine || !linesHtml.length) linesHtml.push(`<div class="batch-line">${currentLine}</div>`);
     return linesHtml.join('');
@@ -4423,10 +4967,11 @@ function renderBatchResults(text) {
         batchActiveRhymeKey = null;
     }
     const state = _batchState;
+    syncBatchCharCount();
     const { rows } = state;
 
     if (!rows.length) {
-        resultsDiv.innerHTML = '<div class="no-result">未找到可標音的漢字<br><span>請輸入包含漢字的文本</span></div>';
+        resultsDiv.innerHTML = '<div class="no-result"><p class="no-result-title">請輸入包含漢字的原文</p><div class="no-result-actions"><button type="button" class="btn-outline" data-apply-sample="batch">試試《蒼頡篇》示例</button></div></div>';
         announceResults('未找到可標音的漢字，請輸入包含漢字的文本');
         return;
     }
@@ -4435,16 +4980,9 @@ function renderBatchResults(text) {
     const foundChars = rows.filter(r => r.items.length > 0).length;
     const polyphoneChars = rows.filter(r => r.items.length > 1).length;
     announceResults(`批量標音完成：共${totalChars}字，${foundChars}字有標音，${polyphoneChars}字為多音字`);
-    const truncationNote = state.totalInputLen > BATCH_MAX_LENGTH ? `，已截取前${BATCH_MAX_LENGTH}字` : '';
     const outputLimitNotice = state.totalInputLen > BATCH_MAX_LENGTH
         ? `<p class="batch-limit-notice batch-output-limit">本次結果、複製與導出僅含前${BATCH_MAX_LENGTH}字（含標點與換行），其餘${state.totalInputLen - BATCH_MAX_LENGTH}字未處理</p>`
         : '';
-    const rhymeAnalysis = analyzeBatchRhymes(state);
-    if (batchActiveRhymeKey && !rhymeAnalysis?.groups.some(g => g.key === batchActiveRhymeKey)) {
-        batchActiveRhymeKey = null;
-    }
-    state.rhymeAnalysis = rhymeAnalysis;
-
     const toolbarHtml = `
         <div class="batch-actions">
             <div class="batch-actions-group">
@@ -4457,70 +4995,105 @@ function renderBatchResults(text) {
                     { val: 'all',    label: '全篇同韻', title: '對全篇所有同韻部漢字著色' },
                     { val: 'off',    label: '不標韻', title: '關閉押韻分析' },
                 ], batchRhymeMode, 'batch-rhyme')}</div>
-                ${batchRhymeMode === 'clause' ? `
-                <button type="button" class="batch-rhyme-opt-btn${batchIgnoreParticles ? ' is-active' : ''}" data-batch-particles="true" title="句尾遇到虛詞時，自動取前一字為韻腳">忽略句尾虛詞</button>
-                ` : ''}
+                <button type="button" class="batch-rhyme-opt-btn${batchRhymeMode === 'clause' && batchIgnoreParticles ? ' is-active' : ''}" aria-pressed="${batchRhymeMode === 'clause' && batchIgnoreParticles}" data-batch-particles="true"${batchRhymeMode === 'clause' ? '' : ' disabled'} title="${batchRhymeMode === 'clause' ? '句尾遇到虛詞時，自動取前一字為韻腳' : '僅在「句尾韻腳」模式下適用'}">忽略句尾虛詞</button>
+                <button type="button" class="is-danger" data-batch-reset-readings="true" title="恢復所有手動修改的多音字為默認首音" hidden></button>
             </div>
             <div class="batch-actions-group">
-                <button type="button" data-batch-copy="text" title="複製為標音文本">複製標音文本</button>
-                <button type="button" data-batch-copy="tsv" title="複製為TSV格式">複製TSV</button>
-                <button type="button" data-batch-export="true" title="導出段落注音為圖片"><svg class="icon-inline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/><path d="M8 2.5v7.5M5 7l3 3 3-3"/></svg><span class="btn-label">導出</span></button>
+                <button type="button" data-batch-copy="text" title="複製為標音文本">${ICON_COPY}複製文本</button>
+                <button type="button" data-batch-copy="tsv" title="複製為TSV格式">${ICON_COPY}複製TSV</button>
+                <button type="button" data-batch-export="true" title="導出段落注音為圖片">${EXPORT_BUTTON_CONTENT}</button>
             </div>
             ${outputLimitNotice}
         </div>`;
 
-    const inspectorHtml = renderBatchInspector(state);
     const passageBox = buildResizableBoxAttrs('passage');
     const animCls = samePassage ? ' no-anim' : '';
+    const unfoundChars = totalChars - foundChars;
+    const firstPolyRow = rows.find(r => r.items.length > 1);
+    const missingUnique = unfoundChars > 0 ? Array.from(new Set(rows.filter(r => !r.items.length).map(r => r.char))) : [];
+    const missingPreview = formatMissingChars(missingUnique, '');
+    const summaryItems = [
+        `<span>共 ${totalChars} 字${unfoundChars ? ` · 未收錄 ${unfoundChars} 字（<span class="batch-missing-chars" title="本表按傳世繁體字頭收錄">${escapeHtml(missingPreview)}</span>）` : ''}</span>`,
+        polyphoneChars > 0 && firstPolyRow
+            ? `<button type="button" class="batch-summary-action" data-jump-occ="${firstPolyRow.occIdx}" title="跳至首處多音字並逐個校對">校對多音字 (${polyphoneChars})</button>`
+            : '<span>點字查釋義</span>',
+    ].filter(Boolean);
     const bodyHtml = `
-        <div id="batchRhymeSlot">${renderBatchRhymeSummary(rhymeAnalysis, samePassage)}</div>
+        <div id="batchRhymeSlot"></div>
         <div class="batch-passage-card is-resizable-box${passageBox.cls}${animCls}" data-resizable-panel="passage" data-char="批量標音"${passageBox.style}>
-            <div class="panel-header batch-passage-hint">
-                <span>點字可預覽釋義並高亮全篇同韻字${polyphoneChars > 0 ? `；虛線為多音字${polyphoneChars}處，點擊可切換讀音` : ''}</span>
-            </div>
-            <div class="batch-passage-body">${renderBatchPassageLines(state, rhymeAnalysis)}</div>
+            <div class="batch-passage-body"></div>
             ${renderResizeHandlesHtml('passage')}
         </div>`;
 
     resultsDiv.innerHTML = `
-        <div class="batch-container${inspectorHtml ? ' has-inspector' : ''}">
+        <div class="batch-container">
             ${toolbarHtml}
             ${bodyHtml}
-            <p class="batch-summary">共${totalChars}字，${foundChars}字有擬音，${totalChars - foundChars}字未收錄${totalChars > foundChars ? '（僅收傳世繁體字頭）' : ''}${truncationNote}</p>
-            <div id="batchInspectorSlot" class="batch-inspector-drawer"${inspectorHtml ? '' : ' hidden'}>${inspectorHtml}</div>
+            <div class="batch-summary">${summaryItems.join('')}</div>
+            <div id="batchInspectorSlot" class="inspector-drawer" hidden></div>
         </div>`;
-    if (inspectorHtml) syncBatchInspectorPadding();
-    if (prevBodyScrollTop) {
-        const nextBody = resultsDiv.querySelector('.batch-passage-body');
-        if (nextBody) nextBody.scrollTop = prevBodyScrollTop;
-    }
+    refreshBatchReadings(samePassage);
+    if (prevBodyScrollTop) resultsDiv.querySelector('.batch-passage-body').scrollTop = prevBodyScrollTop;
 }
 
 function setupEventListeners() {
+    document.addEventListener('click', e => {
+        const link = e.target instanceof Element && e.target.closest('.welcome-toc a, .skip-link');
+        if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        let target = $(link.hash.slice(1));
+        if (link.classList.contains('skip-link') && activePageView === 'syllable') target = $('syllableView') || target;
+        if (!target) return;
+        e.preventDefault();
+        scrollBelowSearch(target);
+        target.focus({ preventScroll: true });
+    });
+
     const resultsEl = $('results');
+    const sylViewEl = $('syllableView');
+    const NON_TEXT_INPUT_TYPES = new Set(['radio', 'checkbox', 'button', 'submit', 'reset', 'range', 'color', 'file']);
+    const isTextEditable = el => el instanceof HTMLElement && (
+        el.isContentEditable ||
+        el.tagName === 'TEXTAREA' ||
+        (el.tagName === 'INPUT' && !NON_TEXT_INPUT_TYPES.has((el.type || 'text').toLowerCase()))
+    );
+    const isFormControl = el => isTextEditable(el) || (el instanceof HTMLElement && (el.tagName === 'INPUT' || el.tagName === 'SELECT'));
 
     document.addEventListener('keydown', e => {
         if (e.defaultPrevented) return;
         const t = e.target;
-        const isTyping = t instanceof HTMLElement &&
-            (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
-        if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping) {
+        const textEditing = isTextEditable(t);
+        if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !textEditing) {
             e.preventDefault();
             (activePageView === 'syllable' ? $('syllableSearchInput') : getActiveInput())?.focus();
-        } else if (e.key === 'Escape' && !e.isComposing && (!isTyping || (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) && !t.value)) {
-            if (activePageView === 'dict' && currentMode === 'batch' && _batchState?.activeOcc != null) {
-                toggleBatchOcc(_batchState.activeOcc);
-            } else if (activePageView === 'syllable' && syllableTableState.activeCellKey) {
-                selectSyllableCell(syllableTableState.activeCellKey);
-            } else if (filterPanelOpen) {
-                toggleFilterPanel(false);
+        } else if (e.key === 'Escape' && !e.isComposing) {
+            if (activePageView === 'syllable' && (t?.id === 'syllableSearchInput' || !textEditing) &&
+                (t?.value || syllableTableState.search)) {
+                e.preventDefault();
+                return clearSyllableSearch();
+            }
+            if (!textEditing || ((t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) && !t.value)) {
+                if (activePageView === 'dict' && currentMode === 'batch' && _batchState?.activeOcc != null) {
+                    selectBatchOcc(null);
+                } else if (activePageView === 'syllable' && syllableTableState.activeCellKey) {
+                    selectSyllableCell(syllableTableState.activeCellKey);
+                } else if (filterPanelOpen) {
+                    toggleFilterPanel(false);
+                }
+            }
+        } else if (!isFormControl(t) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+            if (activePageView === 'dict' && currentMode === 'batch' && _batchState &&
+                (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+                if (stepBatchOcc(e.key === 'ArrowRight' ? 1 : -1, e.shiftKey)) e.preventDefault();
+            } else if (activePageView === 'syllable' &&
+                (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+                if (navigateSyllableCellByArrow(e.key)) e.preventDefault();
             }
         }
     });
 
     $('welcomeBtn')?.addEventListener('click', () => {
         if (activePageView !== 'dict' || currentQuery || hasActiveFilters() || window.location.search) resetToWelcome(false);
-        else resultsEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        else scrollToResults();
     });
 
     $('syllableTableBtn')?.addEventListener('click', () => {
@@ -4533,48 +5106,111 @@ function setupEventListeners() {
 
     $('filterToggleBtn')?.addEventListener('click', () => toggleFilterPanel());
 
+    $('ipaQuickBar')?.addEventListener('click', e => {
+        const btn = e.target instanceof Element ? e.target.closest('[data-insert-ipa]') : null;
+        if (!btn) return;
+        const input = $('searchInput');
+        if (!input) return;
+        const sym = btn.dataset.insertIpa || '';
+        const start = input.selectionStart ?? input.value.length;
+        const end = input.selectionEnd ?? input.value.length;
+        input.focus();
+        input.setSelectionRange(start, end);
+        let inserted = false;
+        try { inserted = document.execCommand('insertText', false, sym); } catch (_e) { inserted = false; }
+        if (!inserted) input.setRangeText(sym, start, end, 'end');
+        isSampleQuery = false;
+        syncClearButton();
+    });
+
+    $('activeFilterSummary')?.addEventListener('click', e => {
+        if (!(e.target instanceof Element)) return;
+        if (e.target.closest('[data-clear-all-filters]')) {
+            clearAllFilters(true, false);
+            revealSearchStart();
+            $('filterToggleBtn').focus({ preventScroll: true });
+            return;
+        }
+        const chip = e.target.closest('[data-remove-filter-dim]');
+        if (chip) {
+            const dim = chip.dataset.removeFilterDim;
+            const set = activeFilters[dim];
+            if (set) {
+                set.delete(chip.dataset.removeFilterVal);
+                if (dim === 'ig') pruneConflictingInitials();
+                if (!dictionaryReady) {
+                    renderPhonologyFilterPanel();
+                } else {
+                    searchDict(true, { animate: false, replaceUrl: true });
+                    revealSearchStart();
+                }
+                ($('activeFilterSummary').querySelector('button') || $('filterToggleBtn')).focus({ preventScroll: true });
+            }
+        }
+    });
+
     $('phonologyFilterPanel')?.addEventListener('click', e => {
         if (!(e.target instanceof Element)) return;
         const actionBtn = e.target.closest('[data-filter-action]');
         if (actionBtn) {
-            if (actionBtn.dataset.filterAction === 'reset') clearAllFilters(true, false);
+            if (actionBtn.dataset.filterAction === 'reset') clearAllFilters(dictionaryReady, false);
             else if (actionBtn.dataset.filterAction === 'close') toggleFilterPanel(false);
+            else if (actionBtn.dataset.filterAction === 'toggle-all-inits') {
+                filterShowAllInitials = !filterShowAllInitials;
+                renderPhonologyFilterPanel();
+                ($('phonologyFilterPanel').querySelector('[data-filter-action="toggle-all-inits"]')
+                    || $('phonologyFilterPanel').querySelector('[data-filter-dim="init"]'))?.focus({ preventScroll: true });
+            }
             return;
         }
         const pill = e.target.closest('[data-filter-dim]');
         if (pill) {
-            const set = activeFilters[pill.dataset.filterDim];
+            const dim = pill.dataset.filterDim;
+            const set = activeFilters[dim];
             const val = pill.dataset.filterVal;
             if (!set || !val) return;
-            if (set.has(val)) set.delete(val);
-            else {
+            if (set.has(val)) {
+                set.delete(val);
+            } else {
                 set.add(val);
-                if (pill.dataset.filterDim === 'att' && extraLoadFailed && !extraLoaded) extraLoadFailed = false;
+                if (dim === 'init' && activeFilters.ig.size > 0 && !activeFilters.ig.has(INITIAL_TO_GROUP.get(val))) {
+                    activeFilters.ig.clear();
+                }
+                if (dim === 'att' && extraLoadFailed && !extraLoaded) extraLoadFailed = false;
             }
-            renderPhonologyFilterPanel();
-            searchDict(false);
+            if (dim === 'ig') pruneConflictingInitials();
+            if (!dictionaryReady) {
+                pendingUserSearch = hasActiveFilters() || Boolean(getSearchInputValue().trim());
+                const btn = $('searchBtn');
+                if (btn?.dataset.action === 'loading') btn.textContent = pendingUserSearch ? '待查詢…' : '加載中…';
+                renderPhonologyFilterPanel();
+            } else {
+                searchDict(true, { animate: false, replaceUrl: true });
+            }
+            // 重新繪製篩選面板後，鍵盤焦點仍停在剛才操作的選項。
+            const selector = `[data-filter-dim="${dim}"][data-filter-val="${CSS.escape(val)}"]`;
+            document.querySelector(selector)?.focus({ preventScroll: true });
         }
     });
 
     const isSylSearch = e => e.target instanceof HTMLInputElement && e.target.id === 'syllableSearchInput';
-    const scheduleSyllableSearch = value => {
+    const handleSyllableInput = e => {
+        if (!isSylSearch(e)) return;
+        const value = e.target.value;
+        const clearEl = $('syllableSearchClear');
+        if (clearEl) clearEl.hidden = !value.length;
+        if (e.type === 'compositionend') syllableSearchComposing = false;
+        else if (syllableSearchComposing || e.isComposing) return;
         if (syllableSearchTimer) clearTimeout(syllableSearchTimer);
         syllableSearchTimer = setTimeout(() => {
             syllableSearchTimer = null;
             syllableTableState.search = value;
-            renderSyllableTable();
+            renderSyllableTable({ immediate: true });
         }, 150);
     };
-    resultsEl?.addEventListener('compositionstart', e => { if (isSylSearch(e)) syllableSearchComposing = true; });
-    resultsEl?.addEventListener('compositionend', e => {
-        if (isSylSearch(e)) {
-            syllableSearchComposing = false;
-            scheduleSyllableSearch(e.target.value);
-        }
-    });
-    resultsEl?.addEventListener('input', e => {
-        if (isSylSearch(e) && !syllableSearchComposing && !e.isComposing) scheduleSyllableSearch(e.target.value);
-    });
+    sylViewEl?.addEventListener('compositionstart', e => { if (isSylSearch(e)) syllableSearchComposing = true; });
+    sylViewEl?.addEventListener('compositionend', handleSyllableInput);
+    sylViewEl?.addEventListener('input', handleSyllableInput);
 
     $('themeToggle')?.addEventListener('click', () => {
         applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', true);
@@ -4610,23 +5246,24 @@ function setupEventListeners() {
         });
     }
     $('searchBtn')?.addEventListener('click', e => {
-        if (e.currentTarget.dataset.action === 'retry') initDictionary();
+        if (e.currentTarget.dataset.action === 'retry') initDictionary({ bypassCache: true });
         else triggerUserSearch();
     });
     document.querySelector('.search-options')?.addEventListener('change', e => {
         if (e.target?.name !== 'searchMode') return;
         const prevMode = lastSelectedMode;
         const nextMode = getSelectedMode();
-        const shouldClear = isSampleQuery || prevMode !== nextMode;
+        const wasSample = isSampleQuery;
         lastSelectedMode = nextMode;
-        if (isSampleQuery) {
+        revealSearchStart();
+        if (wasSample) {
             isSampleQuery = false;
             const prevInput = prevMode === 'batch' ? batchInput : searchInput;
             if (prevInput) prevInput.value = '';
         } else if (prevMode !== nextMode) {
-            if (nextMode === 'batch' && !batchInput?.value.trim() && searchInput?.value.trim()) {
+            if (nextMode === 'batch' && prevMode === 'default' && !batchInput?.value.trim() && searchInput?.value.trim() && CJK_RE.test(searchInput.value)) {
                 if (batchInput) batchInput.value = searchInput.value;
-            } else if (prevMode === 'batch' && !searchInput?.value.trim() && batchInput?.value.trim()) {
+            } else if (prevMode === 'batch' && nextMode === 'default' && !searchInput?.value.trim() && batchInput?.value.trim()) {
                 const singleLine = cleanSpaces(batchInput.value);
                 if (singleLine.length <= 100 && searchInput) searchInput.value = singleLine;
             }
@@ -4635,43 +5272,55 @@ function setupEventListeners() {
         if (nextMode === 'meaning' && dictionaryReady && !extraLoaded && !extraLoadFailed) {
             ensureExtraLoaded({ silent: true });
         }
-        if (shouldClear) clearStaleSearchResults();
+        if (wasSample) {
+            clearStaleSearchResults();
+            return;
+        }
+        if (prevMode !== nextMode && dictionaryReady) {
+            const activeVal = getSearchInputValue().trim();
+            if (activeVal && (nextMode !== 'batch' || CJK_RE.test(activeVal))) {
+                searchDict(true, { recordHistory: false });
+                return;
+            }
+            if (!activeVal && nextMode !== 'batch' && hasActiveFilters()) {
+                searchDict(true, { animate: false, replaceUrl: true });
+                return;
+            }
+        }
+        if (prevMode !== nextMode) clearStaleSearchResults();
     });
     syncSearchModeUI();
-    NARROW_MQ?.addEventListener?.('change', syncSearchModeUI);
+    const syncSyllableStickyOffset = () => {
+        const wrap = activeSyllableView()?.querySelector('.syllable-grid-wrap');
+        if (wrap) wrap.style.setProperty('--syl-sticky-left', `${getSyllableStickyLeft(wrap)}px`);
+    };
+    NARROW_MQ?.addEventListener?.('change', () => {
+        syncSearchModeUI();
+        syncSyllableStickyOffset();
+    });
 
     $('dismissUpdateBtn')?.addEventListener('click', () => {
         const bar = $('updateBar');
         if (bar) bar.hidden = true;
     });
 
+    const handleContainerKeydown = e => {
+        if ((e.key !== 'Enter' && e.key !== ' ') || !(e.target instanceof Element)) return;
+        const target = e.target.closest('[data-syl-cell], [data-occ-idx]');
+        if (target) {
+            e.preventDefault();
+            target.click();
+        }
+    };
     resultsEl?.addEventListener('click', handleResultsClick);
+    sylViewEl?.addEventListener('click', handleResultsClick);
     resultsEl?.addEventListener('change', e => {
         if (!(e.target instanceof HTMLSelectElement)) return;
         if ('pageSize' in e.target.dataset) changePageSize(e.target.value);
         else if ('sortSelect' in e.target.dataset) changeSort(e.target.value);
     });
-    resultsEl?.addEventListener('keydown', e => {
-        if ((e.key !== 'Enter' && e.key !== ' ') || !(e.target instanceof Element)) return;
-        const sylCell = e.target.closest('.syl-cell[data-syl-cell]');
-        if (sylCell) {
-            e.preventDefault();
-            return selectSyllableCell(sylCell.dataset.sylCell, { scrollInspector: true });
-        }
-        const rubyChar = e.target.closest('.ruby-char[data-occ-idx]');
-        if (rubyChar && _batchState) {
-            e.preventDefault();
-            return toggleBatchOcc(parseInt(rubyChar.dataset.occIdx, 10));
-        }
-        const readingItem = e.target.closest('.batch-reading-item[data-select-reading]');
-        if (readingItem && !e.target.closest('button') && _batchState) {
-            e.preventDefault();
-            applyBatchReading(
-                parseInt(readingItem.dataset.selectOcc, 10),
-                parseInt(readingItem.dataset.selectReading, 10) || 0
-            );
-        }
-    });
+    resultsEl?.addEventListener('keydown', handleContainerKeydown);
+    sylViewEl?.addEventListener('keydown', handleContainerKeydown);
 
     const getResizeHandle = target => (target instanceof Element && target.hasAttribute('data-resize-box') ? target : null);
     const resetBatchBoxSize = (key, panel) => {
@@ -4680,7 +5329,7 @@ function setupEventListeners() {
         panel.classList.add('no-anim');
         panel.style.height = '';
         panel.classList.remove('is-user-sized');
-        if (key === 'inspector') syncBatchInspectorPadding();
+        if (key === 'inspector') syncInspectorPadding($('batchInspectorSlot'));
     };
 
     resultsEl?.addEventListener('pointerdown', e => {
@@ -4720,7 +5369,7 @@ function setupEventListeners() {
             batchBoxHeights[key] = nextH;
             panel.style.height = `${nextH}px`;
             panel.classList.add('is-user-sized');
-            if (bottomAnchored) syncBatchInspectorPadding();
+            if (bottomAnchored) syncInspectorPadding($('batchInspectorSlot'));
         };
         const cleanup = ev => {
             if (ev.pointerId !== e.pointerId) return;
@@ -4754,25 +5403,36 @@ function setupEventListeners() {
         if (e.target.closest('.history-item-delete')) {
             const { query, mode } = item.dataset;
             updateSearchHistory(h => h.filter(entry => !(entry.query === query && entry.mode === mode)), true);
-        } else {
+        } else if (e.target.closest('.history-item-btn')) {
             applyHistoryItem(item);
         }
     });
-    historyEl?.addEventListener('keydown', e => {
-        if ((e.key !== 'Enter' && e.key !== ' ') || !(e.target instanceof Element)) return;
-        const item = e.target.closest('.history-item');
-        if (!item || e.target.closest('button')) return;
-        e.preventDefault();
-        applyHistoryItem(item);
-    });
+
+    if (!welcomePage?.hidden) renderSearchHistory();
 
     window.addEventListener('popstate', () => {
         if (dictionaryReady) loadFromUrl();
     });
+
+    const searchContainer = document.querySelector('.search-container');
+    if (searchContainer) {
+        let stickyTicking = false;
+        const syncStickyState = () => {
+            stickyTicking = false;
+            const stuck = !searchContainer.classList.contains('is-batch') &&
+                activePageView !== 'syllable' &&
+                window.scrollY > 12 &&
+                searchContainer.getBoundingClientRect().top <= 1;
+            searchContainer.classList.toggle('is-stuck', stuck);
+        };
+        window.addEventListener('scroll', () => {
+            if (!stickyTicking) { stickyTicking = true; requestAnimationFrame(syncStickyState); }
+        }, { passive: true });
+        syncStickyState();
+    }
 }
 
 setupEventListeners();
-renderWelcomePage();
 initDictionary();
 
 if ('serviceWorker' in navigator) {

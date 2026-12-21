@@ -1,12 +1,12 @@
 const CACHE_PREFIX = 'pboc';
 // BEGIN GENERATED APP ASSETS (python xlsx2json.py --web-assets)
-const APP_VERSION = 'v19-a813f25a1a6b82e0';
+const APP_VERSION = 'v19-8d9f9a7a6dcd8b24';
 const APP_ASSETS = {
-  "index.html": "c95528c26ea7e86a902dcd345aae87fe3318c823f5d9730f713b5260ee334eab",
-  "styles.css": "e5672064a5df8708b02bb09ebe6346e710b71304a2257dee58fa235e5d5a9904",
-  "script.js": "68a0460685118d94de667e8917ea2d92c2aa408b4e1cb4798cebc94e96d9214c",
+  "index.html": "3cf1fa796e4abb2bab7346caa2ffd77e86ff8d28cabe2f9d512901b5a949757c",
+  "styles.css": "65584d6428bd379da674b612de24ecf3b76c4c4677578af11d267b2456b1cea7",
+  "script.js": "a81c40e3994b85a420100ce28c73689004b1f1410eaa01cd65f4aef1813ed3ae",
   "vendor/html-to-image.min.js": "7d2f04e6d1d7fae94592069dfcd6e54cbf73aebf9f48063c8e3e6e53d7fc4b91",
-  "manifest.webmanifest": "130c46a13a06844cd055743c4de4f1df12a00178f6146dbd33519220bdc90773",
+  "manifest.webmanifest": "9f7b8e14df5efc91459cc2fd97e12a63135995ad4c11eb083ab90a23975f07f5",
   "icons/icon-192.png": "33e91782bdff2fedbea013f7d30d47d33376c45392e53b443a5a3f1ffef4f14c",
   "icons/icon-512.png": "356765bb9f095a4bb1b3a289dd29e8dcfd508145f4f48b45d1a787d50a8ff28d",
   "icons/icon-maskable-192.png": "8c807225d6c38b175914244d58aeb49bca0c4270aaf10af2a229341a6ac578f6",
@@ -65,6 +65,32 @@ async function installAppSnapshot() {
   }
 }
 
+async function findCachedIndexInReadySnapshot() {
+  const names = (await caches.keys()).filter(name => name.startsWith(CACHE_PREFIX + '-app-') && name !== APP_CACHE);
+  for (let i = names.length - 1; i >= 0; i--) {
+    const cache = await caches.open(names[i]);
+    if (!(await cache.match(READY_URL))) continue;
+    for (const req of await cache.keys()) {
+      if (new URL(req.url).pathname === BASE_PATH + 'index.html') {
+        const cached = await cache.match(req);
+        if (cached) return cached;
+      }
+    }
+  }
+  return null;
+}
+
+async function navigateApp(request) {
+  try {
+    return await appAsset(request, 'index.html');
+  } catch (_error) {
+    const fallbackCached = await findCachedIndexInReadySnapshot();
+    if (fallbackCached) return fallbackCached;
+    self.registration?.update?.().catch(() => {});
+    return await fetch(request);
+  }
+}
+
 async function appAsset(request, name) {
   const url = new URL(request.url);
   const revision = url.searchParams.get('v');
@@ -76,6 +102,10 @@ async function appAsset(request, name) {
       const cached = await cache.match(request);
       if (cached && await cache.match(READY_URL)) return cached;
     }
+    // If our own snapshot was evicted and navigation fell back to live network HTML,
+    // allow its versioned subresources to load from network instead of breaking the page.
+    const hasReadyCurrent = (await caches.has(APP_CACHE)) && Boolean(await (await caches.open(APP_CACHE)).match(READY_URL));
+    if (!hasReadyCurrent) return fetch(request);
     return Response.error();
   }
   const cache = await caches.open(APP_CACHE);
@@ -222,7 +252,7 @@ self.addEventListener('fetch', event => {
     return;
   }
   if (request.mode === 'navigate') {
-    event.respondWith(appAsset(request, 'index.html'));
+    event.respondWith(navigateApp(request));
     return;
   }
   const name = url.pathname.startsWith(BASE_PATH) ? url.pathname.slice(BASE_PATH.length) : '';
